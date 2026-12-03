@@ -1021,7 +1021,7 @@ Returns a snapshot of runtime counters.
 | `matterEnabled`, `matterNodes`, `matterEndpoints`, `dbEnabled`, `dbDocs`, `dbViews`, `startedAt`, `dataDir`, `user` | What the web UI's header needs |
 | `updateChannel` | The update channel in use: `stable` or `beta` (config key `updateChannel`) |
 | `latestVersion` | The version the channel offers — newer than the running one and published on npm; absent when there is none. `latestPrerelease: true` marks a pre-release |
-| `latestStable` / `latestBeta` | The newest release and the newest pre-release, whatever the channel (when known) |
+| `latestStable` / `latestBeta` | The newest release and the newest pre-release, whatever the channel (when known). For information only: `latestBeta` stays the last pre-release after its stable release is out (`5.0.0-beta.0` next to `5.0.0`), and is then older than `latestStable`. What is offered is `latestVersion` alone — on `beta` the higher of the two by semver precedence, and only when it is newer than the running version |
 | `updateSource` | Who named these versions: `github` (the releases) or `npm` (the dist-tags `latest` and `next`, taken when GitHub did not answer); absent when the check found neither |
 | `updateError` | Why the last check could not offer anything (GitHub and npm unreachable, a release missing on npm); with `updateSource: "npm"` why GitHub was not the source, which is no failure — `latestVersion` is offered all the same; or, with `updateFailed: true`, why the last `POST /she/update` failed (npm's exit code and its last output lines; the helper too old), until the next attempt |
 | `updateFailed` | `true` when `updateError` is a failed update, not a remark of the check |

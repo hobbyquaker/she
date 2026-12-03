@@ -105,6 +105,31 @@ describe('update channel: checkUpdate', () => {
         expect(r).toMatchObject({ stable: '3.0.0', prerelease: '3.0.0-beta.1', latest: '3.0.0', latestIsPrerelease: false });
     });
 
+    test('beta channel on the stable release that followed the last pre-release: up to date, the pre-release is only reported', async () => {
+        const calls = stubFetch({ releases: [release('v5.0.0'), release('v5.0.0-beta.0', true), release('v4.0.0')], npmVersions: ['5.0.0', '5.0.0-beta.0'] });
+        const r = await uc.checkUpdate({ installed: '5.0.0', channel: 'beta' });
+        // `prerelease` is the newest pre-release there is, older than what runs — it is not an offer
+        expect(r).toMatchObject({ channel: 'beta', stable: '5.0.0', prerelease: '5.0.0-beta.0', latest: null, latestIsPrerelease: false, error: null });
+        // nothing to offer, so npm is not asked for anything
+        expect(calls).toHaveLength(1);
+        // one step earlier, on that pre-release, the stable release is the offer
+        expect(await uc.checkUpdate({ installed: '5.0.0-beta.0', channel: 'beta' })).toMatchObject({ latest: '5.0.0', latestIsPrerelease: false });
+        // and from the release before, too — never the older pre-release
+        expect((await uc.checkUpdate({ installed: '4.0.0', channel: 'beta' })).latest).toBe('5.0.0');
+    });
+
+    test('pre-releases are ordered by semver precedence, not as text', async () => {
+        const list = [release('v3.0.0-beta.2', true), release('v3.0.0-beta.10', true), release('v3.0.0-alpha.11', true), release('v2.1.0')];
+        expect(uc.newestOf(list)).toEqual({ stable: '2.1.0', prerelease: '3.0.0-beta.10' });
+        stubFetch({ releases: list, npmVersions: ['3.0.0-beta.10'] });
+        expect((await uc.checkUpdate({ installed: '3.0.0-beta.2', channel: 'beta' })).latest).toBe('3.0.0-beta.10');
+        expect((await uc.checkUpdate({ installed: '3.0.0-beta.10', channel: 'beta' })).latest).toBeNull();
+        // a release candidate follows the betas, the release follows it, the next pre-release follows the release
+        expect(uc.newestOf([...list, release('v3.0.0-rc.0', true)]).prerelease).toBe('3.0.0-rc.0');
+        expect(uc.offeredVersion('beta', { stable: '3.0.0', prerelease: '3.0.0-rc.0' })).toBe('3.0.0');
+        expect(uc.offeredVersion('beta', { stable: '3.0.0', prerelease: '3.0.1-beta.0' })).toBe('3.0.1-beta.0');
+    });
+
     test('switching back to stable on a pre-release never downgrades', async () => {
         stubFetch({ releases, npmVersions: ['2.1.0'] });
         const r = await uc.checkUpdate({ installed: '3.0.0-beta.0', channel: 'stable' });
@@ -148,6 +173,12 @@ describe('update channel: checkUpdate', () => {
             stubFetch({ releases, githubStatus: 403, distTags: { latest: '3.0.0', next: '3.0.0-beta.7' } });
             const r2 = await uc.checkUpdate({ installed: '3.0.0-beta.7', channel: 'beta' });
             expect(r2).toMatchObject({ latest: '3.0.0', latestIsPrerelease: false, source: 'npm' });
+        });
+
+        test('beta on the stable release, with the older pre-release still on next: up to date', async () => {
+            stubFetch({ releases: [], githubStatus: 403, distTags: { latest: '5.0.0', next: '5.0.0-beta.0' } });
+            expect(await uc.checkUpdate({ installed: '5.0.0', channel: 'beta' })).toMatchObject({ stable: '5.0.0', prerelease: '5.0.0-beta.0', latest: null, source: 'npm' });
+            expect((await uc.checkUpdate({ installed: '5.0.0-beta.0', channel: 'beta' })).latest).toBe('5.0.0');
         });
 
         test('a network error falls back the same way', async () => {
