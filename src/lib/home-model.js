@@ -114,6 +114,24 @@ function isAggregateDevice(doc) {
     return ha.manufacturer === 'she' && ['Room', 'Floor', 'Home'].includes(ha.model) && (ha.identifiers || []).some((i) => /^she_.+_(room_.+|floor_.+|home)$/.test(i));
 }
 
+/**
+ * Is this the temperature of the device itself, announced without `entity_category`?
+ *
+ * Homematic IP devices report their own temperature as `ACTUAL_TEMPERATURE` on channel 0, the
+ * maintenance channel — a switch or blind actuator in the wall is some degrees above its room and
+ * says nothing about it (a thermostat measures on channel 1). The Homematic bridges keep channel
+ * and datapoint in the unique id (`…_0_ACTUAL_TEMPERATURE`) or the state topic
+ * (`…:0/ACTUAL_TEMPERATURE`) and announce it as a plain temperature sensor, so that is what is
+ * looked for. Such an entity is treated like a diagnostic one.
+ * @param {object} ha  the announced part of an entity document
+ */
+function isDeviceTemperature(ha) {
+    if (!isRecord(ha) || ha.component !== 'sensor' || ha.device_class !== 'temperature') return false;
+    const rx = /(^|[^0-9A-Za-z])0[_:/.-]ACTUAL_TEMPERATURE$/;
+    const topic = isRecord(ha.config) ? ha.config.state_topic : null;
+    return rx.test(String(ha.unique_id || '')) || (typeof topic === 'string' && rx.test(topic));
+}
+
 const humanise = (s) => {
     const t = String(s).replace(/_/g, ' ');
     return t.charAt(0).toUpperCase() + t.slice(1);
@@ -733,7 +751,11 @@ class HomeModel extends EventEmitter {
         else if (typeof deviceUser.hidden === 'boolean') hidden = deviceUser.hidden;
         else {
             hidden =
-                ha.entity_category === 'diagnostic' || ha.entity_category === 'config' || (isRecord(ha.config) && ha.config.enabled_by_default === false) || isAggregateEntity(doc);
+                ha.entity_category === 'diagnostic' ||
+                ha.entity_category === 'config' ||
+                (isRecord(ha.config) && ha.config.enabled_by_default === false) ||
+                isDeviceTemperature(ha) ||
+                isAggregateEntity(doc);
         }
 
         return {

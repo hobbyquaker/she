@@ -64,6 +64,11 @@ scanners are left out.
 disabled by default, and whatever you hide. Hidden entities are kept, but scripts, views and aggregates leave them
 out unless they ask for them.
 
+A Homematic IP device's own temperature — `ACTUAL_TEMPERATURE` on channel 0, the chip of a switch, dimmer or blind
+actuator — is treated as diagnostic even when the bridge announces it as a plain temperature sensor: it is hidden,
+so it never counts as the temperature of its room. Whatever she hides can be shown again on the entity (`hidden:
+false`), and it counts again.
+
 ## Rooms and floors
 
 - **Rooms come from the announcements.** A device's `suggested_area` (zigbee2mqtt, ESPHome and many adapters can
@@ -180,7 +185,9 @@ she/status/home/<aggregate>
 | `scene` | rooms only: the id of the scene the room is in, `''` when none matches — from the room's scene groups |
 
 The payload is `{val, ts, lc, members: [{id, name, val}]}`: `members` are the entities it was computed from and what
-each contributed. An entity in two rooms counts in both, and once on its floor and in the house. The room's `scene`
+each contributed. An entity in two rooms counts in both, and once on its floor and in the house. An entity in no room
+counts in the house — but not in its `temperature` and `humidity`: those are means over the sensors that are in a
+room, so a pipe, a tank or a sensor nobody placed does not shift them. The room's `scene`
 is `{val, ts, lc, group, groups}`: from the [scene groups](scenes.md#scene-groups) whose `area` is the room, the first
 group (by name) in which a scene matches gives `val`, and `groups` has each group's value; it is not announced
 through discovery (the groups announce themselves). A script then works

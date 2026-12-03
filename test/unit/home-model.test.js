@@ -904,6 +904,31 @@ describe('effective values: inheritance and several rooms', () => {
         expect(core.get(D_LAMP).user.labels).toEqual([]);
     });
 
+    test("hidden: a Homematic IP device's own temperature, announced as a plain sensor", () => {
+        const note = (uid, cfg) =>
+            model.noteConfig(`homeassistant/sensor/hm/${uid}/config`, { unique_id: uid, device_class: 'temperature', device: { identifiers: ['hm_' + uid] }, ...cfg });
+        // channel 0 in the unique id
+        note('ccu_0008AB_0_ACTUAL_TEMPERATURE', { state_topic: 'a' });
+        // or only in the state topic
+        note('plug_devtemp', { state_topic: 'hm/status/Plug:0/ACTUAL_TEMPERATURE' });
+        // a thermostat's channel 1, channel 10, a setpoint and another class are not it
+        note('ccu_0008AB_1_ACTUAL_TEMPERATURE', { state_topic: 'hm/status/Thermostat:1/ACTUAL_TEMPERATURE' });
+        note('ccu_0008AB_10_ACTUAL_TEMPERATURE', { state_topic: 'hm/status/Floor heating:10/ACTUAL_TEMPERATURE' });
+        note('ccu_0008AB_0_ACTUAL_TEMPERATURE_STATUS', { state_topic: 'b' });
+        note('ccu_0008AB_0_ACTUAL_TEMPERATURE_x', { state_topic: 'hm/status/Plug:0/ACTUAL_TEMPERATURE', device_class: 'voltage' });
+        model.flush();
+        const hidden = (uid) => core.get('she/entity/' + uid).eff.hidden;
+        expect(hidden('ccu_0008AB_0_ACTUAL_TEMPERATURE')).toBe(true);
+        expect(hidden('plug_devtemp')).toBe(true);
+        expect(hidden('ccu_0008AB_1_ACTUAL_TEMPERATURE')).toBe(false);
+        expect(hidden('ccu_0008AB_10_ACTUAL_TEMPERATURE')).toBe(false);
+        expect(hidden('ccu_0008AB_0_ACTUAL_TEMPERATURE_STATUS')).toBe(false);
+        expect(hidden('ccu_0008AB_0_ACTUAL_TEMPERATURE_x')).toBe(false);
+        // the user's word wins
+        model.assign('she/entity/plug_devtemp', { hidden: false });
+        expect(hidden('plug_devtemp')).toBe(false);
+    });
+
     test('hidden: entity → device → diagnostic and config entities', () => {
         expect(core.get(E_LIGHT).eff.hidden).toBe(false);
         expect(core.get(E_LQ).eff.hidden).toBe(true);

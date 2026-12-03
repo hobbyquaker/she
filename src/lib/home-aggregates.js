@@ -23,8 +23,9 @@
  * nothing yet). `val` is `null` when no member is known.
  *
  * Which entity counts where is in `home-aggregate-rules.js`. An entity in two rooms counts in
- * both; on a floor and in the house it counts once. An aggregate nothing counts in is not
- * published, and its topic is cleared.
+ * both; on a floor and in the house it counts once. An entity in no room counts in the house —
+ * except for `temperature` and `humidity`, which are means over what is in a room. An aggregate
+ * nothing counts in is not published, and its topic is cleared.
  *
  * Rooms, floors and the house are announced through Home Assistant discovery as devices, one
  * entity per aggregate, so Home Assistant and a Matter bridge see rooms too. Those entities come
@@ -321,9 +322,11 @@ class HomeAggregates {
             }
             // what a room leaves out is left out of its floor and the house as well — unless another
             // room of the same entity keeps it
+            // — and a mean is taken over rooms only: a temperature in no room is a pipe, a tank or a
+            // sensor nobody placed, not the climate of the house
             const wider = entities.map((e) => {
                 const known = e.rooms.filter((r) => rooms.has(r));
-                if (!known.length) return e;
+                if (!known.length) return { ...e, kinds: e.kinds.filter((k) => k !== 'temperature' && k !== 'humidity') };
                 return { ...e, kinds: e.kinds.filter((k) => !known.every((r) => aggregateSetting(rooms.get(r), k).exclude.includes(e.id))) };
             });
             for (const [id, doc] of floors) {

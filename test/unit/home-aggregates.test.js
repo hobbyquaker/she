@@ -403,6 +403,70 @@ describe('each aggregate', () => {
         expect(at('room/wohnzimmer/temperature')).toMatchObject({ val: 20, min: 20, max: 20 });
     });
 
+    test("a device's own temperature is not its room's, and a sensor in no room is not the house's", async () => {
+        const temp = (node, object, topic, dev) =>
+            config('sensor', node, object, { name: 'Temperature', state_topic: topic, device_class: 'temperature', unit_of_measurement: '°C', device: dev });
+        // a switch actuator in the wall: channel 0 reports the temperature of its chip, announced like any sensor
+        config('switch', 'hm1', '3_STATE', { name: null, state_topic: 'hm/status/Plug:3/STATE', command_topic: 'hm/set/Plug:3/STATE', device: device('hm1', 'Plug', 'Küche') });
+        temp('hm1', '0_ACTUAL_TEMPERATURE', 'hm/status/Plug:0/ACTUAL_TEMPERATURE', device('hm1', 'Plug', 'Küche'));
+        // a wall thermostat measures on channel 1: that is the room
+        temp('hm2', '1_ACTUAL_TEMPERATURE', 'hm/status/Thermostat:1/ACTUAL_TEMPERATURE', device('hm2', 'Thermostat', 'Küche'));
+        // the heating's flow pipe and the humidity of a box, in no room
+        temp('pipe', 'flow', 'pipe', device('pipe', 'Heating flow'));
+        config('sensor', 'box', 'humidity', { name: 'Humidity', state_topic: 'box', device_class: 'humidity', unit_of_measurement: '%', device: device('box', 'Box') });
+        for (const [topic, value] of Object.entries({
+            't1': 21,
+            't3': 21,
+            't4': 21,
+            'hm/status/Plug:0/ACTUAL_TEMPERATURE': 36,
+            'hm/status/Thermostat:1/ACTUAL_TEMPERATURE': 20,
+            'pipe': 48,
+            'box': 90,
+            't1h': 50,
+        })) {
+            feed(topic, String(value));
+        }
+        await settle();
+        expect(core.get(E('hm1_0_ACTUAL_TEMPERATURE')).eff.hidden).toBe(true);
+        expect(agg.plan()['room/kueche'].temperature).toEqual([E('t3_temperature'), E('hm2_1_ACTUAL_TEMPERATURE')]);
+        expect(at('room/kueche/temperature')).toMatchObject({ val: 20.5, min: 20, max: 21 });
+        expect(agg.plan().home.temperature.sort()).toEqual([E('hm2_1_ACTUAL_TEMPERATURE'), E('t1_temperature'), E('t2_temperature'), E('t3_temperature'), E('t4_temperature')]);
+        expect(at('home/temperature')).toMatchObject({ val: 20.75, min: 20, max: 21 });
+        expect(agg.plan().home.humidity).toEqual([E('t1_humidity')]);
+        expect(val('home/humidity')).toBe(50);
+        // other aggregates keep what is in no room: the grid meter is the house's power
+        expect(agg.plan().home.power).toContain(E('p3_power'));
+
+        // put into a room, the pipe counts there and in the house
+        model.assign(E('pipe_flow'), { rooms: ['kueche'] });
+        await settle();
+        expect(members('room/kueche/temperature').pipe_flow).toBe(48);
+        expect(members('home/temperature').pipe_flow).toBe(48);
+        // and what she hid counts again once it is shown
+        model.assign(E('hm1_0_ACTUAL_TEMPERATURE'), { hidden: false });
+        await settle();
+        expect(members('room/kueche/temperature')).toEqual({ t3_temperature: 21, hm1_0_ACTUAL_TEMPERATURE: 36, hm2_1_ACTUAL_TEMPERATURE: 20, pipe_flow: 48 });
+    });
+
+    test("a room whose only temperature is a device's own has no temperature", async () => {
+        config('sensor', 'hm3', '0_ACTUAL_TEMPERATURE', {
+            name: 'Actual Temperature',
+            state_topic: 'hm/status/Dimmer:0/ACTUAL_TEMPERATURE',
+            device_class: 'temperature',
+            unit_of_measurement: '°C',
+            device: device('hm3', 'Dimmer', 'Garage'),
+        });
+        config('light', 'hm3', '4_LEVEL', {
+            name: null,
+            state_topic: 'hm/status/Dimmer:4/LEVEL',
+            command_topic: 'hm/set/Dimmer:4/LEVEL',
+            device: device('hm3', 'Dimmer', 'Garage'),
+        });
+        await settle();
+        expect(agg.plan()['room/garage']).toEqual({ light: [E('hm3_4_LEVEL')], lights: [E('hm3_4_LEVEL')] });
+        expect(at('room/garage/temperature')).toBeUndefined();
+    });
+
     test('occupied: occupancy, presence and motion sensors', async () => {
         feed('o1', 'OFF');
         feed('m1', 'OFF');
