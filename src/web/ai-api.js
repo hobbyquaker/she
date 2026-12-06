@@ -130,6 +130,25 @@ function resolveAi(raw, providerId) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The URL of an OpenAI-compatible endpoint. A base URL that already ends in a version segment (`/v1`, `/v1beta`)
+ * or in `/openai` (Groq `…/openai/v1`, Gemini `…/v1beta/openai`, a self-hosted `http://host:8080/v1`) gets the
+ * path directly, any other (`http://localhost:1234`) gets `/v1` first. Without a base URL, provider `openai` is
+ * OpenAI itself and anything else a local Ollama.
+ * @param {{ provider?: string, baseUrl?: string }} config
+ * @param {string} path  e.g. '/chat/completions'
+ */
+function openAiUrl(config, path) {
+    const fallback = config.provider === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434';
+    const base = (config.baseUrl || fallback).replace(/\/+$/, '');
+    return (/\/(v\d+[a-z0-9]*|openai)$/i.test(base) ? base : base + '/v1') + path;
+}
+
+/** The base URL of Ollama's native API (/api/…): a trailing /v1 typed for the OpenAI-compatible calls is dropped */
+function ollamaBase(ai) {
+    return (ai.baseUrl || 'http://localhost:11434').replace(/\/+$/, '').replace(/\/v1$/i, '');
+}
+
+/**
  * @param {{ baseUrl?: string, model: string, apiKey?: string }} config
  * @param {Array<{role:string,content:string}>} messages
  * @param {Array|undefined} [tools]  — OpenAI tool definitions; omit to disable tool calling
@@ -137,8 +156,7 @@ function resolveAi(raw, providerId) {
  * @returns {{ message?: string, usage?: object, toolCalls?: Array, assistantMsg?: object }}
  */
 async function callOpenAICompat(config, messages, tools, opts = {}) {
-    const base = (config.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
-    const url = `${base}/v1/chat/completions`;
+    const url = openAiUrl(config, '/chat/completions');
     const headers = { 'Content-Type': 'application/json' };
     if (config.apiKey) headers['Authorization'] = `Bearer ${config.apiKey}`;
 
@@ -278,7 +296,7 @@ function ollamaHeaders(ai, json = false) {
 const _toolSupport = new Map(); // `${baseUrl}|${model}` → { ok, at }
 async function providerSupportsTools(ai) {
     if (!ai || ai.provider !== 'ollama') return true;
-    const base = (ai.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
+    const base = ollamaBase(ai);
     const key = base + '|' + ai.model;
     const cached = _toolSupport.get(key);
     if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.ok;
@@ -536,8 +554,7 @@ async function parseSseStream(body, tokenExtractor, onToken, onEvent) {
  */
 async function streamOpenAICompat(config, messages, onToken) {
     onToken = thinkFilter(onToken); // a thinking model's <think>…</think> never reaches the chat
-    const base = (config.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
-    const url = `${base}/v1/chat/completions`;
+    const url = openAiUrl(config, '/chat/completions');
     const headers = { 'Content-Type': 'application/json' };
     if (config.apiKey) headers['Authorization'] = `Bearer ${config.apiKey}`;
 
@@ -658,7 +675,7 @@ router.get('/models', async (req, res) => {
     if (ai?.unknown) return res.status(400).json({ error: `unknown AI provider entry "${ai.unknown}"`, models: [] });
     if (!ai?.provider) return res.json({ models: [] });
 
-    const base = (ai.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
+    const base = ollamaBase(ai);
 
     try {
         if (ai.provider === 'ollama') {
@@ -673,11 +690,11 @@ router.get('/models', async (req, res) => {
         } else if (ai.provider === 'anthropic') {
             return res.json(await listAnthropicModels(ai));
         } else {
-            // OpenAI / LM Studio / etc. — try /v1/models
+            // OpenAI-compatible (OpenAI, LM Studio, self-hosted, …) — GET …/models
             const h = { 'Content-Type': 'application/json' };
             if (ai.apiKey) h['Authorization'] = `Bearer ${ai.apiKey}`;
-            const r = await fetch(`${base}/v1/models`, { headers: h });
-            if (!r.ok) throw new Error(`/v1/models returned ${r.status}`);
+            const r = await fetch(openAiUrl(ai, '/models'), { headers: h });
+            if (!r.ok) throw new Error(`models list returned ${r.status}`);
             const json = await r.json();
             const models = (json.data || [])
                 .map((m) => m.id)
@@ -698,7 +715,7 @@ router.get('/model-info', async (req, res) => {
     if (!ai?.provider || !ai?.model) return res.status(400).json({ error: 'Not configured' });
     if (ai.provider !== 'ollama') return res.status(400).json({ error: 'Model info is only available for Ollama' });
 
-    const base = (ai.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
+    const base = ollamaBase(ai);
     const model = typeof req.query.model === 'string' && req.query.model ? req.query.model : ai.model;
 
     const [versionRes, showRes, psRes] = await Promise.allSettled([
@@ -1047,6 +1064,8 @@ module.exports = {
         resolveAi,
         providerSupportsTools,
         ollamaHeaders,
+        openAiUrl,
+        ollamaBase,
         houseSectionFor,
         listAnthropicModels,
         ANTHROPIC_FALLBACK_MODELS,

@@ -21,6 +21,8 @@ const {
     ollamaHeaders,
     providerSupportsTools,
     callOpenAICompat,
+    openAiUrl,
+    ollamaBase,
 } = _internal;
 
 /** a fetch stub answering every call with the given status and JSON (or SSE text) body */
@@ -761,5 +763,49 @@ describe('API key for local and self-hosted servers', () => {
         const [url, opts] = global.fetch.mock.calls[0];
         expect(String(url)).toBe('http://llm.test:8080/v1/chat/completions');
         expect(opts.headers.Authorization).toBe('Bearer wrong');
+    });
+});
+
+describe('openAiUrl() and ollamaBase()', () => {
+    it.each([
+        // every preset's stored base URL
+        ['Groq', { provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1' }, 'https://api.groq.com/openai/v1/chat/completions'],
+        [
+            'Gemini',
+            { provider: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+            'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        ],
+        ['OpenAI without a base URL', { provider: 'openai', baseUrl: '' }, 'https://api.openai.com/v1/chat/completions'],
+        ['LM Studio', { provider: 'openai', baseUrl: 'http://localhost:1234' }, 'http://localhost:1234/v1/chat/completions'],
+        ['Ollama', { provider: 'ollama', baseUrl: '' }, 'http://localhost:11434/v1/chat/completions'],
+        // what people type for a self-hosted server
+        ['self-hosted, plain', { provider: 'openai', baseUrl: 'http://llm.test:8080' }, 'http://llm.test:8080/v1/chat/completions'],
+        ['self-hosted, /v1', { provider: 'openai', baseUrl: 'http://llm.test:8080/v1' }, 'http://llm.test:8080/v1/chat/completions'],
+        ['self-hosted, /v1/', { provider: 'openai', baseUrl: 'http://llm.test:8080/v1/' }, 'http://llm.test:8080/v1/chat/completions'],
+        ['behind a path prefix', { provider: 'openai', baseUrl: 'https://proxy.test/llm/v1' }, 'https://proxy.test/llm/v1/chat/completions'],
+    ])('%s', (_name, config, url) => {
+        expect(openAiUrl(config, '/chat/completions')).toBe(url);
+    });
+
+    it('builds the model list URL the same way', () => {
+        expect(openAiUrl({ provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1' }, '/models')).toBe('https://api.groq.com/openai/v1/models');
+        expect(openAiUrl({ provider: 'openai', baseUrl: 'http://localhost:1234' }, '/models')).toBe('http://localhost:1234/v1/models');
+    });
+
+    it("drops a trailing /v1 for Ollama's native API", () => {
+        expect(ollamaBase({})).toBe('http://localhost:11434');
+        expect(ollamaBase({ baseUrl: 'http://ollama.test:11434/' })).toBe('http://ollama.test:11434');
+        expect(ollamaBase({ baseUrl: 'http://ollama.test:11434/v1' })).toBe('http://ollama.test:11434');
+    });
+
+    it('the chat call goes to the Groq endpoint, not …/v1/v1/…', async () => {
+        const realFetch = global.fetch;
+        try {
+            global.fetch = fetchStub(200, { choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+            await callOpenAICompat({ provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1', model: 'm', apiKey: 'k' }, [{ role: 'user', content: 'hi' }]);
+            expect(String(global.fetch.mock.calls[0][0])).toBe('https://api.groq.com/openai/v1/chat/completions');
+        } finally {
+            global.fetch = realFetch;
+        }
     });
 });
