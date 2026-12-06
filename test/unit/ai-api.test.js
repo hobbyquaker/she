@@ -18,6 +18,9 @@ const {
     buildSystemPromptParts,
     normalizeAiConfig,
     resolveAi,
+    ollamaHeaders,
+    providerSupportsTools,
+    callOpenAICompat,
 } = _internal;
 
 /** a fetch stub answering every call with the given status and JSON (or SSE text) body */
@@ -726,5 +729,37 @@ describe('parallel tool calls (I31)', () => {
             await new Promise((resolve) => server.close(resolve));
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('API key for local and self-hosted servers', () => {
+    const realFetch = global.fetch;
+    afterEach(() => {
+        global.fetch = realFetch;
+    });
+
+    it('ollamaHeaders() adds the key as a bearer token only when one is set', () => {
+        expect(ollamaHeaders({})).toEqual({});
+        expect(ollamaHeaders({ apiKey: '' }, true)).toEqual({ 'Content-Type': 'application/json' });
+        expect(ollamaHeaders({ apiKey: 'secret' }, true)).toEqual({ 'Content-Type': 'application/json', 'Authorization': 'Bearer secret' });
+    });
+
+    it("sends the key on Ollama's native /api/show", async () => {
+        global.fetch = fetchStub(200, { capabilities: ['completion', 'tools'] });
+        const ok = await providerSupportsTools({ provider: 'ollama', baseUrl: 'http://ollama.test:11434', model: 'keyed-model', apiKey: 'secret' });
+        expect(ok).toBe(true);
+        const [url, opts] = global.fetch.mock.calls[0];
+        expect(String(url)).toBe('http://ollama.test:11434/api/show');
+        expect(opts.headers.Authorization).toBe('Bearer secret');
+    });
+
+    it('sends the key to a self-hosted OpenAI-compatible server and reports its 401', async () => {
+        global.fetch = fetchStub(401, { error: { type: 'authentication_error', message: 'missing or wrong API key' } });
+        await expect(callOpenAICompat({ baseUrl: 'http://llm.test:8080', model: 'm', apiKey: 'wrong' }, [{ role: 'user', content: 'hi' }])).rejects.toThrow(
+            /LLM API error 401: .*missing or wrong API key/,
+        );
+        const [url, opts] = global.fetch.mock.calls[0];
+        expect(String(url)).toBe('http://llm.test:8080/v1/chat/completions');
+        expect(opts.headers.Authorization).toBe('Bearer wrong');
     });
 });

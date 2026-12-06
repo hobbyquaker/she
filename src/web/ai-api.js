@@ -261,6 +261,18 @@ function houseSectionFor() {
     }
 }
 
+/**
+ * Headers for Ollama's native API (/api/tags, /api/show, /api/version, /api/ps). Ollama itself has no auth, but
+ * one behind a reverse proxy or a compatible server may want the key like the OpenAI-compatible calls send it.
+ * @param {{ apiKey?: string }} ai
+ * @param {boolean} [json]
+ */
+function ollamaHeaders(ai, json = false) {
+    const headers = json ? { 'Content-Type': 'application/json' } : {};
+    if (ai?.apiKey) headers['Authorization'] = `Bearer ${ai.apiKey}`;
+    return headers;
+}
+
 // Tool support of a local model (compact profile): Ollama says it in /api/show; others are assumed to support
 // tools and get the retry-without-tools of the resolver when they do not.
 const _toolSupport = new Map(); // `${baseUrl}|${model}` → { ok, at }
@@ -274,7 +286,7 @@ async function providerSupportsTools(ai) {
     try {
         const r = await fetch(`${base}/api/show`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: ollamaHeaders(ai, true),
             body: JSON.stringify({ model: ai.model }),
             signal: AbortSignal.timeout(5000),
         });
@@ -650,7 +662,7 @@ router.get('/models', async (req, res) => {
 
     try {
         if (ai.provider === 'ollama') {
-            const r = await fetch(`${base}/api/tags`);
+            const r = await fetch(`${base}/api/tags`, { headers: ollamaHeaders(ai) });
             if (!r.ok) throw new Error(`Ollama /api/tags returned ${r.status}`);
             const json = await r.json();
             const models = (json.models || [])
@@ -690,13 +702,13 @@ router.get('/model-info', async (req, res) => {
     const model = typeof req.query.model === 'string' && req.query.model ? req.query.model : ai.model;
 
     const [versionRes, showRes, psRes] = await Promise.allSettled([
-        fetch(`${base}/api/version`).then((r) => r.json()),
+        fetch(`${base}/api/version`, { headers: ollamaHeaders(ai) }).then((r) => r.json()),
         fetch(`${base}/api/show`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: ollamaHeaders(ai, true),
             body: JSON.stringify({ name: model, model }),
         }).then((r) => r.json()),
-        fetch(`${base}/api/ps`).then((r) => r.json()),
+        fetch(`${base}/api/ps`, { headers: ollamaHeaders(ai) }).then((r) => r.json()),
     ]);
 
     res.json({
@@ -1034,6 +1046,7 @@ module.exports = {
         normalizeAiConfig,
         resolveAi,
         providerSupportsTools,
+        ollamaHeaders,
         houseSectionFor,
         listAnthropicModels,
         ANTHROPIC_FALLBACK_MODELS,
