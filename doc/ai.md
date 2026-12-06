@@ -25,7 +25,7 @@ The `ai` section of `config.json`, edited on the Config page:
 
 | Field | Meaning |
 | --- | --- |
-| `providers[]` | one entry per provider: `provider` is `anthropic`, `openai` (any OpenAI-compatible endpoint: OpenAI, Groq, Gemini, LM Studio) or `ollama`; `baseUrl` for the compatible ones; `model` the default model of the entry; `apiKey` where the provider needs one. `profile` (optional) overrides the prompt profile below. `id` is what the chat remembers; `label` what it shows. |
+| `providers[]` | one entry per provider: `provider` is `anthropic`, `openai` (any OpenAI-compatible endpoint: OpenAI, Groq, Gemini, LM Studio, and self-hosted servers such as llama.cpp's `llama-server`, vLLM, LiteLLM or LocalAI) or `ollama` (Ollama's native API, for its model info and tool-support probe); `baseUrl` for the compatible ones, with or without its `/v1` (`http://host:8080` and `http://host:8080/v1` reach the same `…/v1/chat/completions`; a base URL ending in a version segment or in `/openai` is used as given; without one, `openai` means api.openai.com); `model` the default model of the entry; `apiKey` where the provider or the server needs one — it is sent as `Authorization: Bearer <key>` on every call, Ollama's native ones included (`x-api-key` for Anthropic). `profile` (optional) overrides the prompt profile below. `id` is what the chat remembers; `label` what it shows. |
 | `default` | the entry used when the chat has not chosen one |
 | `toolResultChars` | a tool result longer than this is cut with a note (default 6000); lists page with `offset`/`limit` |
 | `fetchAllow` | hosts the `she_fetch` tool may reach although they are private or local; everything on 10/8, 172.16/12, 192.168/16, localhost and `.lan`/`.local`/`.home` names is refused otherwise |

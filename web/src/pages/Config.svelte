@@ -245,13 +245,15 @@
         id: string; label: string; provider: string;
         baseUrl: string; defaultModel: string;
         freeNote: string; apiKeyUrl: string;
+        keyOptional?: boolean; // a local or self-hosted server: a key only if the server asks for one
     }
     const AI_PRESETS: AiPreset[] = [
-        { id: 'ollama',    label: 'Ollama (local)',                       provider: 'ollama',    baseUrl: '',                                                         defaultModel: '',                           freeNote: '',                                              apiKeyUrl: '' },
-        { id: 'lmstudio',  label: 'LM Studio (local)',                    provider: 'openai',    baseUrl: 'http://localhost:1234',                                     defaultModel: '',                           freeNote: '',                                              apiKeyUrl: '' },
+        { id: 'custom',    label: 'OpenAI-compatible (self-hosted, custom URL)', provider: 'openai', baseUrl: '',                                                  defaultModel: '',                           freeNote: '',                                              apiKeyUrl: '', keyOptional: true },
+        { id: 'ollama',    label: 'Ollama (native API)',                  provider: 'ollama',    baseUrl: '',                                                         defaultModel: '',                           freeNote: '',                                              apiKeyUrl: '', keyOptional: true },
+        { id: 'lmstudio',  label: 'LM Studio (local)',                    provider: 'openai',    baseUrl: 'http://localhost:1234',                                     defaultModel: '',                           freeNote: '',                                              apiKeyUrl: '', keyOptional: true },
         { id: 'groq',      label: 'Groq — gpt-oss-120b (free)',           provider: 'openai',    baseUrl: 'https://api.groq.com/openai/v1',                           defaultModel: 'openai/gpt-oss-120b',        freeNote: '1 000 req/day · 30 RPM · no credit card needed', apiKeyUrl: 'https://console.groq.com/keys' },
         { id: 'gemini',    label: 'Google Gemini 3.5 Flash-Lite (free)',   provider: 'openai',    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',  defaultModel: 'gemini-3.5-flash-lite',      freeNote: 'about 500 req/day · no credit card; limits in AI Studio', apiKeyUrl: 'https://aistudio.google.com/apikey' },
-        { id: 'openai',    label: 'OpenAI (paid)',                         provider: 'openai',    baseUrl: '',                                                         defaultModel: 'gpt-4o-mini',                freeNote: '',                                              apiKeyUrl: 'https://platform.openai.com/api-keys' },
+        { id: 'openai',    label: 'OpenAI (paid)',                         provider: 'openai',    baseUrl: 'https://api.openai.com/v1',                                                         defaultModel: 'gpt-4o-mini',                freeNote: '',                                              apiKeyUrl: 'https://platform.openai.com/api-keys' },
         { id: 'anthropic', label: 'Anthropic (paid)',                      provider: 'anthropic', baseUrl: '',                                                         defaultModel: 'claude-haiku-4-5-20251001',    freeNote: '',                                              apiKeyUrl: 'https://console.anthropic.com/settings/keys' },
     ];
 
@@ -261,7 +263,7 @@
     let aiDefault = $state('');
     let aiSettings: Record<string, unknown> = {}; // toolResultChars, fetchAllow, elasticIndex, … — kept as loaded
 
-    function newEntry(presetId = 'ollama'): AiEntry {
+    function newEntry(presetId = 'custom'): AiEntry {
         const p = AI_PRESETS.find(x => x.id === presetId) ?? AI_PRESETS[0];
         let id = p.id;
         for (let n = 2; aiEntries.some(e => e.id === id); n++) id = p.id + '-' + n;
@@ -279,11 +281,11 @@
     function detectAiPreset(provider: string, baseUrl: string): string {
         if (provider === 'anthropic') return 'anthropic';
         if (provider === 'ollama')    return 'ollama';
-        if (!baseUrl) return 'openai';
+        if (!baseUrl || baseUrl.includes('api.openai.com')) return 'openai';
         if (baseUrl.includes('localhost:1234'))  return 'lmstudio';
         if (baseUrl.includes('groq.com'))        return 'groq';
         if (baseUrl.includes('googleapis.com'))  return 'gemini';
-        return 'openai';
+        return 'custom';
     }
 
     function onPresetChange(entry: AiEntry) {
@@ -292,7 +294,7 @@
         entry.provider = p.provider;
         entry.baseUrl = p.baseUrl;
         entry.model = p.defaultModel;
-        if (!p.apiKeyUrl) entry.apiKey = '';
+        // the key stays: a self-hosted server may need one whatever the preset
     }
 
     const presetOf = (entry: AiEntry) => AI_PRESETS.find(p => p.id === entry.preset);
@@ -1736,11 +1738,12 @@
                                 <div class="field">
                                     <label>
                                         Base URL
-                                        {@render tip('Base URL of the LLM API. Auto-filled for cloud presets. For Ollama: http://localhost:11434.')}
+                                        {@render tip('Base URL of the LLM API, with or without its /v1 (http://host:8080 and http://host:8080/v1 both work). Auto-filled for cloud presets. For Ollama: http://localhost:11434.')}
                                     </label>
                                     <input type="text" bind:value={entry.baseUrl} placeholder={
                                         entry.preset === 'ollama'   ? 'http://localhost:11434' :
                                         entry.preset === 'lmstudio' ? 'http://localhost:1234'  :
+                                        entry.preset === 'custom'   ? 'http://llm-server:8080/v1' :
                                         preset?.baseUrl ?? ''
                                     } />
                                 </div>
@@ -1752,15 +1755,15 @@
                                 </label>
                                 <input type="text" bind:value={entry.model} placeholder={preset?.defaultModel || 'e.g. llama3.2'} />
                             </div>
-                            {#if entry.preset !== 'ollama' && entry.preset !== 'lmstudio'}
-                                <div class="field">
-                                    <label>
-                                        API key
-                                        {@render tip('Stored in config.json. Not needed for local providers.')}
-                                    </label>
-                                    <input type="password" bind:value={entry.apiKey} placeholder="sk-…" autocomplete="off" />
-                                </div>
-                            {/if}
+                            <div class="field">
+                                <label>
+                                    API key{#if preset?.keyOptional} <span class="optional">(optional)</span>{/if}
+                                    {@render tip(preset?.keyOptional
+                                        ? 'Only if your server asks for one (llama-server --api-key, vLLM, LiteLLM, a reverse proxy). Sent as "Authorization: Bearer <key>". Stored in config.json.'
+                                        : 'Stored in config.json.')}
+                                </label>
+                                <input type="password" bind:value={entry.apiKey} placeholder={preset?.keyOptional ? 'only if the server requires one' : 'sk-…'} autocomplete="off" />
+                            </div>
                         </div>
                     {/each}
                     <button type="button" class="ai-add" onclick={addEntry}>+ Add provider</button>
@@ -2120,6 +2123,7 @@
         line-height: 1.4;
     }
     .preset-note.free { color: var(--fg-ok, #4caf50); }
+    .optional { color: var(--fg-muted); font-weight: normal; font-size: 11px; }
     .preset-note a { color: inherit; text-decoration: underline; }
     .free-badge {
         display: inline-block;
