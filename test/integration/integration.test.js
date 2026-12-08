@@ -490,6 +490,17 @@ describe('setting variables', () => {
     }, 20000);
 });
 
+/** the payload the broker holds retained for a topic, or undefined */
+async function retained(topic) {
+    for await (const packet of broker.persistence.createRetainedStream(topic)) return packet.payload.toString();
+    return undefined;
+}
+
+/** resolves once the broker holds `payload` retained for `topic`, polling every 50 ms */
+async function untilRetained(topic, payload) {
+    while ((await retained(topic)) !== payload) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 describe('mqtt connection', () => {
     it('should log mqtt disconnect', (done) => {
         let pending = 2;
@@ -499,6 +510,9 @@ describe('mqtt connection', () => {
         subscribe('ms', /mqtt closed/, check);
         brokerSockets.forEach((s) => s.destroy());
         brokerServer.close(check);
+    }, 20000);
+    it('should have the broker publish the will (she/connected 0)', async () => {
+        await untilRetained('she/connected', '0');
     }, 20000);
     it('should reconnect mqtt', (done) => {
         subscribe('ms', /mqtt connected/, () => done());
@@ -511,6 +525,11 @@ describe('mqtt connection', () => {
         newServer.listen(brokerPort, () => {
             brokerServer = newServer;
         });
+    }, 20000);
+    // the dropped connection made the broker publish the will (0, retained); the reconnect must
+    // restore 2, or everything using she/connected as availability stays offline
+    it('should publish 2 on she/connected again after the will fired', async () => {
+        await untilRetained('she/connected', '2');
     }, 20000);
 });
 

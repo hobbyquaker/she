@@ -975,11 +975,14 @@ if (config.url) {
     if (config.mqttKey) _mqttOpts.key = config.mqttKey;
     if (config.mqttVersion === '5') _mqttOpts.protocolVersion = 5;
     mqtt = modules.mqtt.connect(config.url, _mqttOpts);
-    mqtt.publish(config.name + '/connected', '2', { retain: true });
 
     mqtt.on('connect', () => {
         connected = true;
         log.info('mqtt connected ' + require('./lib/redact-config').redactUrl(String(config.url)));
+        // On every connect, not only the first: after a dropped connection the broker has
+        // published the will (connected 0, retained), and only this restores 2 — everything
+        // that uses <name>/connected as availability would stay offline otherwise.
+        mqtt.publish(config.name + '/connected', '2', { retain: true });
         log.debug('mqtt subscribe #');
         mqtt.subscribe('#');
         mqtt.subscribe('$SYS/#');
