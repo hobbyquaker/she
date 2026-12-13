@@ -41,7 +41,17 @@ app.use('/she/auth', authRouter);
 // /she/health is public on purpose: Docker HEALTHCHECK, nginx upstream probes and monitoring
 // agents cannot present a session. It answers with a status only — the version is added for
 // authenticated callers, the rest of the payload is counters that give nothing away.
-const OPEN_SHE_PATHS = new Set(['/she/auth/mode', '/she/auth/login', '/she/auth/logout', '/she/services/setup.sh', '/she/services/setup/done', '/she/health']);
+// /she/ha/pair/callback is where Home Assistant's login sends the browser back; that navigation comes without the
+// SameSite=Strict session cookie. The page is static: it posts code and state to /she/ha/pair/finish, which is not open.
+const OPEN_SHE_PATHS = new Set([
+    '/she/auth/mode',
+    '/she/auth/login',
+    '/she/auth/logout',
+    '/she/services/setup.sh',
+    '/she/services/setup/done',
+    '/she/health',
+    '/she/ha/pair/callback',
+]);
 app.use('/she', (req, res, next) => {
     if (OPEN_SHE_PATHS.has(req.originalUrl.split('?')[0])) return next();
     authMiddleware(req, res, next);

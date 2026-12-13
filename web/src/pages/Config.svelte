@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { getConfig, putConfig, setupAuth, getDaemonStatus, getBrokerStatus, listMatterDevices, getHomeStatus, setHomeEnabled, type AuthMode, type BrokerStatus, type HomeStatus } from '../lib/api.js';
+    import { getConfig, putConfig, setupAuth, getDaemonStatus, getBrokerStatus, listMatterDevices, getHomeStatus, setHomeEnabled, getHaSettings, discoverHa, startHaPairing, testHa, saveHaSettings, setHaEnabled, disconnectHa, type AuthMode, type BrokerStatus, type HomeStatus, type HaSettings, type HaFoundInstance } from '../lib/api.js';
     import ConfirmDialog from '../lib/ConfirmDialog.svelte';
     import InputDialog from '../lib/InputDialog.svelte';
     import { resolveCommitMode, type CommitMode } from '../lib/git-commit.js';
@@ -140,6 +140,98 @@
         } finally {
             homeBusy = false;
         }
+    }
+
+    // Home Assistant: discovery, pairing through HA's login, a pasted token; applied without a restart
+    let ha          = $state<HaSettings | null>(null);
+    let haFound     = $state<HaFoundInstance[] | null>(null);
+    let haSearching = $state(false);
+    let haUrl       = $state('');
+    let haToken     = $state('');
+    let haShowToken = $state(false);
+    let haBusy      = $state(false);
+    let haMsg       = $state('');
+    let haErr       = $state('');
+    let haRemoveToken = $state(true);
+    const HA_STATUS: Record<string, string> = { ready: 'Connected', loading: 'Connecting…', stale: 'Not reachable — retrying', disabled: 'Off' };
+
+    async function loadHa() {
+        try {
+            ha = await getHaSettings();
+            if (!haUrl && ha.url) haUrl = ha.url;
+        } catch { /* an older daemon: the section stays empty */ }
+    }
+    async function searchHa() {
+        haSearching = true;
+        try {
+            const r = await discoverHa();
+            haFound = r.instances;
+            if (!haUrl && r.instances[0]) haUrl = r.instances[0].url;
+        } catch {
+            haFound = [];
+        } finally {
+            haSearching = false;
+        }
+    }
+    onMount(() => {
+        void loadHa().then(() => { if (!ha?.url) void searchHa(); });
+        const onMessage = (e: MessageEvent) => {
+            if (e.origin !== location.origin || e.data?.type !== 'she-ha-paired') return;
+            haBusy = false;
+            if (e.data.ok) { haMsg = e.data.text; haErr = ''; } else { haErr = e.data.text; haMsg = ''; }
+            void loadHa();
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+    });
+    async function haRun(fn: () => Promise<string | void>) {
+        haBusy = true; haErr = ''; haMsg = '';
+        try {
+            const m = await fn();
+            if (m) haMsg = m;
+        } catch (e: any) {
+            haErr = e.message;
+        } finally {
+            haBusy = false;
+            void loadHa();
+        }
+    }
+    async function pairHa() {
+        haErr = ''; haMsg = '';
+        // opened in the click, before the await: a window opened later is blocked as a popup
+        const popup = window.open('', 'she-ha-pair', 'width=520,height=760');
+        try {
+            const { authorizeUrl } = await startHaPairing(haUrl, location.origin);
+            if (popup) { popup.location.href = authorizeUrl; haMsg = 'Log in to Home Assistant in the window that opened…'; }
+            else location.href = authorizeUrl;
+        } catch (e: any) {
+            popup?.close();
+            haErr = e.message;
+        }
+    }
+    const testHaNow = () => haRun(async () => {
+        const r = await testHa(haUrl, haToken || undefined);
+        if (!r.ok) throw new Error(r.error || 'not reachable');
+        return `Reached ${r.locationName ?? 'Home Assistant'} ${r.version ?? ''} as ${r.user ?? 'unknown user'}.`;
+    });
+    const saveHaToken = () => haRun(async () => {
+        const r = await saveHaSettings(haUrl, haToken || undefined);
+        haToken = '';
+        window.dispatchEvent(new CustomEvent('she:config-changed'));
+        return `Connected to ${r.info?.locationName ?? 'Home Assistant'}.`;
+    });
+    const toggleHa = (on: boolean) => haRun(async () => { await setHaEnabled(on); window.dispatchEvent(new CustomEvent('she:config-changed')); });
+    async function disconnectHaNow() {
+        const ok = await dialog.show(haRemoveToken
+            ? 'Disconnect from Home Assistant and delete the token (in Secrets, and in Home Assistant if she created it)?'
+            : 'Disconnect from Home Assistant? The token stays in Secrets.', { confirm: 'Disconnect' });
+        if (!ok) return;
+        await haRun(async () => {
+            const r = await disconnectHa(haRemoveToken);
+            haUrl = '';
+            window.dispatchEvent(new CustomEvent('she:config-changed'));
+            return haRemoveToken && !r.revoked && ha?.tokenName ? 'Disconnected. The token could not be deleted in Home Assistant; remove it in your HA profile.' : 'Disconnected.';
+        });
     }
 
     // Mosquitto management
@@ -391,6 +483,7 @@
         { id: 'git',        label: 'Git',           terms: ['git','auto commit','auto push','commit','push','repository','commit message','ai','ask'] },
         { id: 'solar',      label: 'Location',      terms: ['latitude','longitude','sunrise','sunset','geo','timezone','time zone','iana','schedule','locale','holidays','holiday','feiertag','she.time'] },
         { id: 'shedb',      label: 'sheDB',        terms: ['database','db','shedb','path','retain','enable'] },
+        { id: 'homeassistant', label: 'Home Assistant', terms: ['home assistant','hass','ha','token','pairing','pair','discovery','mdns','zeroconf','she.ha'] },
         { id: 'home',       label: 'Home model',   terms: ['home','model','devices','entities','rooms','floors','functions','labels','discovery','home assistant'] },
         { id: 'influx',     label: 'InfluxDB',     terms: ['influx','influxdb','time series','history','token','org','bucket','database','flux','influxql'] },
         { id: 'elastic',    label: 'Elasticsearch', terms: ['elastic','elasticsearch','search','index','messages','api key','she.elastic'] },
@@ -1513,6 +1606,105 @@
                 </section>
                 {/if}
 
+                <!-- ── Home Assistant ────────────────────────────── -->
+                {#if visibleSections.some(s => s.id === 'homeassistant')}
+                <section id="sec-homeassistant">
+                    <h3>Home Assistant</h3>
+                    {#if !ha}
+                    <p class="hint">Not available.</p>
+                    {:else}
+                    <p class="feature-desc">A direct connection to Home Assistant's WebSocket API: scripts read and follow entities and call actions through <code>she.ha</code>, the HA page shows the entities live. This is separate from MQTT discovery (Home model).</p>
+                    {#if ha.url}
+                    <div class="field">
+                        <span class="field-name">Status</span>
+                        <span class="ha-status ha-{ha.status}">{HA_STATUS[ha.status] ?? ha.status}{#if ha.info} — {ha.info.locationName ?? 'Home Assistant'}{ha.info.version ? ` ${ha.info.version}` : ''}{#if ha.info.user}, as {ha.info.user}{ha.info.isAdmin ? ' (admin)' : ''}{/if}{/if}</span>
+                    </div>
+                    <div class="field field--check">
+                        <label>
+                            Enable
+                            {@render tip('Switches the connection off and on without forgetting the URL and the token. Takes effect at once, no restart.')}
+                        </label>
+                        <label class="check-label" class:muted={haBusy}>
+                            <input type="checkbox" checked={ha.enabled} disabled={haBusy} onchange={(e) => toggleHa((e.target as HTMLInputElement).checked)} />
+                            <span class="checkmark"></span>
+                            Connect to {ha.url}
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label>
+                            Token
+                            {@render tip('The long-lived access token she uses, kept encrypted in Secrets. When she paired, it created the token itself; it is listed under that name in your Home Assistant profile.')}
+                        </label>
+                        <span class="hint-inline">{#if ha.tokenStored}<code>{ha.tokenSecret}</code>{ha.tokenName ? ` — "${ha.tokenName}"` : ' — pasted by hand'}{#if ha.pairedAt}, paired {new Date(ha.pairedAt).toLocaleString()}{/if}{:else}missing in Secrets ({ha.tokenSecret}){/if}</span>
+                    </div>
+                    {#if ha.problem === 'token'}<p class="err">The token is missing in Secrets{ha.tokenPlain ? ' or is a plain field' : ''}{ha.secrets === 'locked' ? ' (Secrets is locked)' : ''}: pair again or paste a token below.</p>{/if}
+                    {/if}
+                    {#if ha.secrets === 'locked' || ha.secrets === 'error'}
+                    <p class="err">Secrets is locked, so a token cannot be stored. Make the key available and restart she first.</p>
+                    {/if}
+                    <div class="field">
+                        <label>
+                            Instance
+                            {@render tip('Home Assistant instances announce themselves on the network (mDNS/zeroconf). Where multicast does not reach she — a container on a bridge network — homeassistant.local, homeassistant:8123 and localhost:8123 are tried. You can also type the URL.')}
+                        </label>
+                        <div class="ha-row">
+                            <input type="text" bind:value={haUrl} placeholder="http://homeassistant.local:8123" list="ha-found" />
+                            <datalist id="ha-found">{#each haFound ?? [] as f}{#each f.urls as u}<option value={u}>{f.name ?? ''}</option>{/each}{/each}</datalist>
+                            <button class="geo-btn" onclick={searchHa} disabled={haSearching}>{haSearching ? 'Searching…' : 'Search'}</button>
+                        </div>
+                    </div>
+                    {#if haFound && !haSearching}
+                    <div class="field">
+                        <span></span>
+                        <div class="ha-found">
+                            {#if haFound.length === 0}<span class="hint-inline">No instance found on the network — type its URL.</span>{/if}
+                            {#each haFound as f}
+                            <button class="geo-btn" class:ha-picked={haUrl === f.url} onclick={() => { haUrl = f.url; }} title={f.urls.join('\n')}>
+                                {f.name ?? f.url}{f.version ? ` · ${f.version}` : ''}{f.name ? ` · ${f.url}` : ''}
+                            </button>
+                            {/each}
+                        </div>
+                    </div>
+                    {/if}
+                    <div class="field">
+                        <label>
+                            Pair
+                            {@render tip('Opens the Home Assistant login. After you log in, she creates a long-lived access token for itself (named after this host), stores it in Secrets and connects — no restart, nothing to copy. The token belongs to the user you log in as: what that user may see and do, scripts may.')}
+                        </label>
+                        <div class="ha-row">
+                            <button class="save-btn" onclick={pairHa} disabled={haBusy || !haUrl || ha.secrets === 'locked'}>{ha.url && ha.tokenName ? 'Pair again' : 'Connect with Home Assistant login'}</button>
+                            <button class="link-btn" onclick={() => (haShowToken = !haShowToken)}>{haShowToken ? 'hide' : 'or paste a token'}</button>
+                        </div>
+                    </div>
+                    {#if haShowToken}
+                    <div class="field">
+                        <label>
+                            Long-lived token
+                            {@render tip('Create one in Home Assistant under your profile → Security → Long-lived access tokens. It is checked against the instance before it is stored in Secrets.')}
+                        </label>
+                        <div class="ha-row">
+                            <input type="password" bind:value={haToken} placeholder={ha.tokenStored ? 'leave empty to keep the stored token' : 'eyJhbGciOi…'} autocomplete="off" />
+                            <button class="geo-btn" onclick={testHaNow} disabled={haBusy || !haUrl}>Test</button>
+                            <button class="geo-btn" onclick={saveHaToken} disabled={haBusy || !haUrl || (!haToken && !ha.tokenStored)}>Save &amp; connect</button>
+                        </div>
+                    </div>
+                    {/if}
+                    {#if ha.url}
+                    <div class="field">
+                        <span></span>
+                        <div class="ha-row">
+                            <button class="geo-btn" onclick={testHaNow} disabled={haBusy}>Test connection</button>
+                            <button class="geo-btn" onclick={disconnectHaNow} disabled={haBusy}>Disconnect</button>
+                            <label class="check-label"><input type="checkbox" bind:checked={haRemoveToken} /><span class="checkmark"></span>and delete the token</label>
+                        </div>
+                    </div>
+                    {/if}
+                    {#if haMsg}<p class="ok">{haMsg}</p>{/if}
+                    {#if haErr}<p class="err">{haErr}</p>{/if}
+                    {/if}
+                </section>
+                {/if}
+
                 <!-- ── InfluxDB ──────────────────────────────────── -->
                 {#if visibleSections.some(s => s.id === 'influx')}
                 <section id="sec-influx">
@@ -1938,7 +2130,7 @@
         gap: 12px;
     }
 
-    .field label {
+    .field label, .field .field-name {
         font-size: 13px;
         color: var(--fg);
         display: flex;
@@ -2154,6 +2346,15 @@
     /* ── geo / map ───────────────────────────────────────────────────── */
     .geo-actions { align-items: flex-start; }
     .geo-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ha-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .ha-row input[type='text'], .ha-row input[type='password'] { flex: 1; min-width: 14rem; }
+    .ha-found { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ha-picked { border-color: var(--accent); }
+    .hint-inline { font-size: 12px; color: var(--fg-dim); }
+    .ha-status { font-size: 13px; }
+    .ha-ready { color: var(--fg-ok); }
+    .ha-stale { color: var(--fg-err); }
+    .ha-loading { color: var(--fg-warn); }
 
     .geo-btn {
         background: var(--bg-input);

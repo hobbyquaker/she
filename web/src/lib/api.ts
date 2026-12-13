@@ -337,6 +337,68 @@ export function fetchHaState(): Promise<HaSnapshot> {
     return request('GET', '/she/ha/state');
 }
 
+// ---- Home Assistant connection: the settings page ----
+
+export interface HaInstanceInfo {
+    version: string | null;
+    locationName: string | null;
+    user: string | null;
+    isAdmin: boolean;
+}
+
+export interface HaSettings extends HaMetadata {
+    url: string;
+    tokenSecret: string;
+    enabled: boolean;
+    /** the name of the long-lived token she created in HA when it paired */
+    tokenName: string | null;
+    pairedAt: number | null;
+    tokenStored: boolean;
+    tokenChanged: number | null;
+    tokenPlain: boolean;
+    secrets: string;
+    /** 'token': configured, but the token secret is missing or plain */
+    problem: string | null;
+    info: HaInstanceInfo | null;
+}
+
+export interface HaFoundInstance {
+    url: string;
+    urls: string[];
+    name: string | null;
+    version: string | null;
+    uuid: string | null;
+    source: 'mdns' | 'probe';
+}
+
+export function getHaSettings(): Promise<HaSettings> {
+    return request('GET', '/she/ha/settings');
+}
+
+export function discoverHa(): Promise<{ instances: HaFoundInstance[]; error?: string }> {
+    return request('GET', '/she/ha/discover');
+}
+
+export function startHaPairing(url: string, origin: string): Promise<{ authorizeUrl: string }> {
+    return request('POST', '/she/ha/pair/start', { url, origin });
+}
+
+export function testHa(url: string, token?: string): Promise<{ ok: boolean; error?: string } & Partial<HaInstanceInfo>> {
+    return request('POST', '/she/ha/test', { url, token });
+}
+
+export function saveHaSettings(url: string, token?: string): Promise<{ ok: boolean; info: HaInstanceInfo }> {
+    return request('POST', '/she/ha/settings', { url, token });
+}
+
+export function setHaEnabled(enabled: boolean): Promise<{ ok: boolean }> {
+    return request('POST', '/she/ha/enable', { enabled });
+}
+
+export function disconnectHa(removeToken: boolean): Promise<{ ok: boolean; revoked: boolean }> {
+    return request('POST', '/she/ha/disconnect', { removeToken });
+}
+
 // ---- Home model: devices, rooms and functions kept in sheDB ----
 
 export interface HomeStatus {

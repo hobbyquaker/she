@@ -6,13 +6,42 @@ This is separate from [`she.home`](home-model.md), which uses MQTT discovery. It
 
 ## Configuration
 
-### Access token
+### In the settings
+
+**Settings → Home Assistant** connects she without editing files and without a restart:
+
+1. **Find the instance.** Home Assistant announces itself on the network over mDNS/zeroconf
+   (`_home-assistant._tcp`); the page lists what answers, with its name and version. Where multicast does
+   not reach she (a container on a bridge network), `homeassistant.local:8123`, `homeassistant:8123` and
+   `localhost:8123` are tried. You can always type the URL.
+2. **Connect with the Home Assistant login.** A window opens Home Assistant's own login page. After you log
+   in, she creates a long-lived access token for itself, named `she @ <host> (<date>)`, stores it encrypted
+   in **Secrets** as `homeassistant/token`, writes the `homeAssistant` block and connects. The login's
+   short-lived session is revoked again, so your HA profile lists only that one token. Pairing again
+   replaces it.
+3. **Or paste a token.** A long-lived access token from your HA profile (Security → Long-lived access
+   tokens) works too; it is checked against the instance before it is stored.
+
+The token belongs to the user who logged in: what that user may read and control in Home Assistant, scripts
+may. The section shows the connection status, the instance and the user, can switch the connection off and on
+(`"enabled": false` in the block, URL and token kept), and disconnects — optionally deleting the token from
+Secrets and, when she created it, from Home Assistant.
+
+The login uses Home Assistant's OAuth flow with the address of the she web UI as client id; nothing has to be
+registered in Home Assistant. Both the browser and the she daemon must reach the URL you choose. Secrets must
+be unlocked to store the token.
+
+### By hand
+
+The settings page writes the same configuration you can write yourself.
+
+#### Access token
 
 Create a long-lived access token in your Home Assistant user profile. In she's **Secrets** tab, store it in the group `homeassistant`, in a field named `token`. Keep the field marked **secret**, not plain.
 
 The resulting reference is `homeassistant/token`. The token itself does not belong in the configuration or in a script. See [Secrets](sandbox-api.md#shesecrets) if you prefer to manage it through the CLI.
 
-### Connection
+#### Connection
 
 Add `homeAssistant` to your existing daemon configuration:
 
@@ -25,16 +54,17 @@ Add `homeAssistant` to your existing daemon configuration:
 }
 ```
 
-| Key           | Value                                                         |
-| ------------- | ------------------------------------------------------------- |
-| `url`         | Your Home Assistant base URL. Prefer HTTPS when available.     |
-| `tokenSecret` | The `group/field` reference of the token stored in **Secrets**. |
+| Key           | Value                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `url`         | Your Home Assistant base URL. Prefer HTTPS when available.                               |
+| `tokenSecret` | The `group/field` reference of the token stored in **Secrets**.                          |
+| `enabled`     | Optional; `false` keeps the block but does not connect.                                  |
+| `tokenName`, `pairedAt` | Written by the settings page: the name of the token she created, and when.      |
 
-The default configuration file is `~/.she/config/config.json`. With `--data-dir`, it is `<data-dir>/config/config.json`; `--config` can select another file. There is no dedicated HA configuration form.
+The default configuration file is `~/.she/config/config.json`. With `--data-dir`, it is `<data-dir>/config/config.json`; `--config` can select another file.
 
-Restart the daemon after changing the connection settings or the token. Reloading a script is not enough.
-The token is read only at startup. If Secrets is locked then, unlock it and restart
-the daemon; unlocking alone does not start the HA connection.
+A block written by hand takes effect at the next daemon start. The token is read when the connection starts:
+if Secrets is locked then, unlock it and restart the daemon (or pair again from the settings).
 
 ## Status and synchronization
 
