@@ -291,6 +291,35 @@ const runtime = new Runtime();
 const lineOf = (file) => callerLine(file)?.line ?? null;
 const sandboxModules = [];
 const store = new StateStore();
+const HaClient = require('./lib/ha-client');
+const haConfigured =
+    config.homeAssistant !== undefined &&
+    (config.homeAssistant === null || typeof config.homeAssistant !== 'object' || Array.isArray(config.homeAssistant) || Object.keys(config.homeAssistant).length > 0);
+
+// Startup only: secrets validates the reference; HaClient validates the URL.
+// Keep the token out of config, and reject plain fields (public in the secrets API).
+let haClient = null;
+if (haConfigured) {
+    const { url, tokenSecret } = config.homeAssistant ?? {};
+    const token = secrets.get(tokenSecret);
+    const secretField = secrets.list().some((group) => group.fields.some((field) => `${group.name}/${field.name}` === tokenSecret && field.secret));
+
+    if (typeof token === 'string' && token && secretField) {
+        haClient = new HaClient({ store, url, token, log }).start();
+    } else {
+        log.warn('Home Assistant: invalid configuration or unavailable token secret');
+    }
+}
+const haUnavailableStatus = haConfigured ? 'stale' : 'disabled';
+// Share only HA operations with sandbox modules, never the client or credentials.
+const ha = Object.freeze({
+    getState: (entityId) => haClient?.getState(entityId),
+    sub: (entityId, callback) => haClient?.sub(entityId, callback),
+    subEvent: (eventType, callback) => haClient?.subEvent(eventType, callback),
+    status: () => haClient?.status() ?? haUnavailableStatus,
+    callService: (domain, service, options, signal) => haClient?.callService(domain, service, options, signal),
+});
+require('./web/ha-api').init(haClient, haConfigured);
 if (typeof config.port !== 'undefined') require('./web/broker-api').setStore(store);
 // Additional brokers: name → SecondaryBroker; filled below once the primary is set up.
 // Their topics live under `mqtt@<name>::`, so everything that reads `mqtt::` keeps seeing the primary only.
@@ -802,6 +831,9 @@ const statsSnapshot = () => {
         heapLimit: _heapLimit,
         cpus: _cpus,
         mqttConnected: !!config.url && connected,
+        homeAssistant: ha.status(),
+        homeAssistantConfigured: haConfigured,
+        homeAssistantEvents: require('./web/ha-api').metadata().eventStatus,
         heartbeatThreshold: _heartbeatThreshold,
         resources: _processStats.activeResources(),
         statsTopic: _statsSeconds > 0 && config.url ? STATS_TOPIC : null,
@@ -2282,6 +2314,7 @@ function runScript(script, name, _origin, source) {
             scriptFile: name,
             mqttScope,
             store,
+            ha,
             onUnload: (fn) => {
                 _myHooks.add(fn);
                 return () => _myHooks.delete(fn);
@@ -2823,6 +2856,7 @@ async function gracefulShutdown(signal) {
     // First thing, synchronously: the async cleanup below may outlive systemd's
     // TimeoutStopSec, and a SIGKILL after that must not look like a crash.
     _clearSentinel();
+    haClient?.stop();
     log.info(`got ${signal}. exiting.`);
     // the discovery configs stay retained: Home Assistant shows the entities unavailable meanwhile
     homeAggregates.reset();

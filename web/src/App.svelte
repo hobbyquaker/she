@@ -6,6 +6,7 @@
     import DB from './pages/DB.svelte';
     import Matter from './pages/Matter.svelte';
     import MQTT from './pages/MQTT.svelte';
+    import HA from './pages/HA.svelte';
     import Packages from './pages/Packages.svelte';
     import Security from './pages/Security.svelte';
     import Services from './pages/Services.svelte';
@@ -16,8 +17,8 @@
     import ConfirmDialog from './lib/ConfirmDialog.svelte';
     import { subscribeWs, subscribeLog, getLogBuffer, ensureConnected } from './lib/ws.js';
 
-    type Page = 'scripts' | 'home' | 'mqtt' | 'matter' | 'broker' | 'adapters' | 'secrets' | 'db' | 'logs' | 'config' | 'packages' | 'runtime';
-    const validPages: Page[] = ['scripts', 'home', 'mqtt', 'matter', 'broker', 'adapters', 'secrets', 'db', 'logs', 'config', 'packages', 'runtime'];
+    type Page = 'scripts' | 'home' | 'mqtt' | 'ha' | 'matter' | 'broker' | 'adapters' | 'secrets' | 'db' | 'logs' | 'config' | 'packages' | 'runtime';
+    const validPages: Page[] = ['scripts', 'home', 'mqtt', 'ha', 'matter', 'broker', 'adapters', 'secrets', 'db', 'logs', 'config', 'packages', 'runtime'];
     /** pages that were once called something else — old bookmarks keep working */
     const RENAMED: Record<string, Page> = { services: 'adapters', security: 'broker' };
 
@@ -40,6 +41,12 @@
     }
 
     let page = $state<Page>(routeFromHash().page);
+    let haVisited = $state(false);
+    $effect(() => {
+        if (page === 'ha') {
+            haVisited = true;
+        }
+    });
     let sub = $state<string | null>(routeFromHash().sub);
     let stats = $state<DaemonStatus | null>(null);
     let versionOpen = $state(false);
@@ -233,7 +240,7 @@
 
     // entries appear and disappear with what is enabled — re-measure once the bar is redrawn
     $effect(() => {
-        void [brokerEnabled, servicesEnabled, stats?.matterEnabled, stats?.dbEnabled, stats?.latestVersion, stats?.docker];
+        void [brokerEnabled, servicesEnabled, stats?.matterEnabled, stats?.dbEnabled, stats?.homeAssistantConfigured, stats?.latestVersion, stats?.docker];
         tick().then(() => untrack(watchNav));
     });
 
@@ -422,6 +429,14 @@
             {:else if mqttConnected}<span class="nav-dot nav-dot--ok" title="MQTT connected"></span>
             {/if}
         </button>
+        {#if stats?.homeAssistantConfigured}
+        <button class:active={page === 'ha'} onclick={() => navigate('ha')} title="Home Assistant">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 7L8 1L15 7V15H1Z"/><path d="M6 15V10H10V15"/>
+            </svg>
+            HA
+        </button>
+        {/if}
         {#if brokerEnabled}
         <button class:active={page === 'broker'} onclick={() => navigate('broker')}>
             <!-- Broker icon: mosquitto mark — three arc pairs radiating from the body, proboscis pointing down -->
@@ -606,6 +621,7 @@
         <div class="page-wrap" class:hidden={page !== 'packages'}><Packages /></div>
         {#if stats?.dbEnabled}<div class="page-wrap" class:hidden={page !== 'home'}><Home active={page === 'home'} sub={page === 'home' ? sub : null} onsub={(s) => setSub('home', s)} /></div>{/if}
         <div class="page-wrap" class:hidden={page !== 'mqtt'}><MQTT active={page === 'mqtt'} sub={page === 'mqtt' ? sub : null} onsub={(s) => setSub('mqtt', s)} /></div>
+        {#if haVisited}<div class="page-wrap" class:hidden={page !== 'ha'}><HA active={page === 'ha'} /></div>{/if}
         <div class="page-wrap" class:hidden={page !== 'matter'}><Matter active={page === 'matter'} sub={page === 'matter' ? sub : null} onsub={(s) => setSub('matter', s)} /></div>
         <div class="page-wrap" class:hidden={page !== 'broker'}><Security active={page === 'broker'} sub={page === 'broker' ? sub : null} onsub={(s) => setSub('broker', s)} /></div>
         {#if servicesEnabled}<div class="page-wrap" class:hidden={page !== 'adapters'}><Services onstatus={(s, t) => { servicesStatus = s; servicesTitle = t; }} active={page === 'adapters'} sub={page === 'adapters' ? sub : null} onsub={(s) => setSub('adapters', s)} /></div>{/if}

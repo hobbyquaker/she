@@ -128,6 +128,20 @@ describe('password authentication', () => {
         expect(res.status).toBe(401);
     });
 
+    test('protects HA metadata and state with the same session authentication', async () => {
+        serverPort = await startServer(0, { auth: 'password', password: TEST_HASH });
+        for (const route of ['/she/ha/status', '/she/ha/state']) {
+            expect((await httpGet(serverPort, route)).status).toBe(401);
+        }
+        const login = await httpPost(serverPort, '/she/auth/login', { password: 'secret' });
+        const cookie = login.cookies.find((value) => value.startsWith('she_session=')).split(';')[0];
+        expect(await httpGet(serverPort, '/she/ha/status', { cookie })).toEqual({
+            status: 200,
+            body: { configured: false, status: 'disabled', eventStatus: 'disabled', eventError: null },
+        });
+        expect((await httpGet(serverPort, '/she/ha/state', { cookie })).body).toMatchObject({ configured: false, entities: [], revision: 0 });
+    });
+
     test('rejects /she/* request with wrong session cookie when password auth is set', async () => {
         serverPort = await startServer(0, { auth: 'password', password: TEST_HASH });
         const res = await httpGet(serverPort, '/she/config', { cookie: 'she_session=' + 'a'.repeat(64) });

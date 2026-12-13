@@ -69,6 +69,18 @@ describe('redactConfig()', () => {
         expect(redactConfig({ password: '', port: 1, flag: true, dir: '/x', apiKeys: ['a'] })).toEqual({ password: '', port: 1, flag: true, dir: '/x', apiKeys: ['***'] });
         expect(redactConfig(null)).toBeNull();
     });
+
+    it('never logs HA configuration values, including malformed or misplaced credentials', () => {
+        for (const homeAssistant of [
+            { url: 'http://ha.local:8123', tokenSecret: 'homeassistant/token' },
+            { url: 'http://ha.local/?bad=raw-secret', unknown: 'raw-secret' },
+            'raw-secret',
+            ['raw-secret'],
+        ]) {
+            expect(redactConfig({ homeAssistant, 'home-assistant': homeAssistant })).toEqual({ homeAssistant: '***' });
+            expect(redactConfig({ 'home-assistant': homeAssistant })).toEqual({ 'home-assistant': '***' });
+        }
+    });
 });
 
 describe('redactUrl() and isSecretKey()', () => {

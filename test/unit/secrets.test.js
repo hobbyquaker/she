@@ -146,6 +146,16 @@ describe('secrets store', () => {
         expect(secrets.status().error).toMatch(/wrong key/);
     });
 
+    test('malformed encrypted files never echo their contents in public status or startup diagnostics', () => {
+        secrets.set('homeassistant', 'token', 'private-ha-token');
+        fs.writeFileSync(file, 'private-ha-token is not encrypted JSON');
+        const st = fresh();
+        expect(st.status).toBe('locked');
+        expect(st.error).toBe('cannot read the encrypted secrets file');
+        expect(JSON.stringify(secrets.status())).not.toContain('private-ha-token');
+        expect(secrets.get('homeassistant/token')).toBeUndefined();
+    });
+
     test('plain vs secret fields: kind on creation, listed values for plain only, one-way mark', () => {
         secrets.set('smtp', 'user', 'alice@example.org', { secret: false, now: 10 });
         secrets.set('smtp', 'password', 'hunter22', { now: 20 }); // default: secret

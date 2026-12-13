@@ -153,7 +153,9 @@ function load() {
         _status = 'ok';
     } catch (err) {
         _status = 'locked';
-        _error = /unable to authenticate|auth/i.test(err.message) ? 'wrong key: the file was encrypted with another key' : 'cannot read the file: ' + err.message;
+        // JSON errors can include the offending file contents. Status is public and logged,
+        // so do not echo malformed ciphertext (or decrypted data) through err.message.
+        _error = /unable to authenticate|auth/i.test(err.message) ? 'wrong key: the file was encrypted with another key' : 'cannot read the encrypted secrets file';
     }
     rebuildRedact();
     return status();

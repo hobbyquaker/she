@@ -30,6 +30,11 @@ function isSecretKey(key) {
 }
 
 function redactValue(key, value, depth) {
+    // HA accepts only a URL and a secret reference. Mask the entire subtree even when
+    // malformed: a misplaced plaintext token or a URL query must not reach startup logs.
+    if (key === 'homeAssistant' || key === 'home-assistant') {
+        return MASK;
+    }
     if (value === null || value === undefined) return value;
     if (typeof value === 'string') {
         if (isSecretKey(key)) return value === '' ? value : MASK;

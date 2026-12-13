@@ -8,7 +8,7 @@ Usage: she [options]
 
 | Short | Long | Default | Description |
 |---|---|---|---|
-| `-c` | `--config` | auto | Path to JSON config file. Auto-loaded from `~/.she/config.json` if present. |
+| `-c` | `--config` | auto | Path to JSON config file. Auto-loaded from `~/.she/config/config.json` if present. |
 | `-d` | `--dir` | `~/.she` | Root directory for scripts. Scanned recursively for `.js` files. |
 | `-p` | `--port` | `8080` | HTTP server port. `0` = OS-assigned random port. |
 | | `--url` | — | MQTT broker URL (e.g. `mqtt://localhost`). MQTT is disabled when omitted. |
@@ -53,6 +53,7 @@ The following integrations are activated only when configured:
 | Config key | Description |
 |---|---|
 | `brokers` | Additional MQTT brokers next to the primary `url`: `{ "<name>": { url, username, password, ca, cert, key, mqttVersion, mirror } }`. Scripts reach them with `she.mqtt('<name>')`; `mirror` rules copy topics into the primary and back. See [brokers.md](brokers.md) |
+| `homeAssistant` | HA state access and action calls: `{ "url": "http://homeassistant.local:8123", "tokenSecret": "homeassistant/token" }`. Store the token in secrets, edit the config manually, then restart the daemon. See [Home Assistant](home-assistant.md) for configuration and `she.ha`. |
 | `influx` | InfluxDB connection config — enables time-series write-through. 2.x: `url`, `token`, `org`, `bucket`. 1.x: `url`, `database`, optional `username`, `password`, `retentionPolicy`, `timeout` (ms, default 10000; version inferred from the keys, or forced with `version: 1`) |
 | `elastic` | Elasticsearch connection: `node` (URL) and optional `auth` (`{ apiKey }` or `{ username, password }`; further keys go to the client as they are). Enables `she.elastic.*` and the AI assistant's message tools; she writes nothing to it on its own. Also in the web UI under Config → Elasticsearch |
 | `services.enabled` | Shows the Services page — management of xyz2mqtt adapter instances (MQTT inventory, systemd via the `she-servicectl` helper); `services.hosts[]` lists managed hosts, default the she host. See [services.md](services.md) |
@@ -129,7 +130,7 @@ The config file is plain JSON. Keys match long option names in camelCase:
 
 `brokers` holds additional MQTT brokers next to the primary `url` — see [brokers.md](brokers.md).
 
-**Default config path:** `~/.she/config.json`
+**Default config path:** `~/.she/config/config.json` (`<data-dir>/config/config.json` with `--data-dir`).
 
 The file is loaded automatically at startup if it exists. It can be read and written at runtime via the **Config** tab in the web UI or via `PUT /she/config` — see [http-api.md](http-api.md).
 

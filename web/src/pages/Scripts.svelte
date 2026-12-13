@@ -701,6 +701,24 @@ interface SheEntity {
 }
 interface SheFloor { id: string; name: string; level: number | null; order: number | null; rooms: string[] }
 interface SheRoom { id: string; name: string; floor: string | null; order: number | null; icon: string | null; aliases: string[]; entities: number }
+interface SheHaContext { id: string | null; parent_id: string | null; user_id: string | null }
+interface SheHaState {
+    entity_id: string;
+    /** HA state string, including "unknown" and "unavailable". */
+    state: string;
+    attributes: Record<string, any>;
+    /** HA timestamps as UTC ISO strings, not local receipt times. */
+    last_changed: string;
+    last_updated: string;
+    context: SheHaContext;
+}
+interface SheHaAutomationEvent {
+    event_type: 'automation_triggered';
+    data: { entity_id?: string; name?: string; [key: string]: any };
+    origin: string;
+    time_fired: string;
+    context: SheHaContext;
+}
 declare const she: {
     log(...args: any[]): void;
     info(...args: any[]): void;
@@ -766,6 +784,26 @@ declare const she: {
      * configured under "brokers": she.mqtt('shed').sub('tele/#', cb). An unknown name throws at load.
      */
     mqtt: SheMqtt & { (broker: string): SheMqtt };
+    /** Direct Home Assistant WebSocket access; independent of MQTT discovery and she.home. */
+    ha: {
+        /** Connection/cache status. Cached states remain readable while stale. */
+        status(): 'disabled' | 'loading' | 'ready' | 'stale';
+        /** Independent copy of the cached state; undefined for unknown entities or before synchronization. Check status() for freshness. */
+        getState(entityId: string): SheHaState | undefined;
+        /** Follow one exact entity ID. No initial replay; deletion delivers undefined. Automatically cancelled on script unload. */
+        sub(entityId: string, callback: (current: SheHaState | undefined, previous: SheHaState | undefined) => void): { cancel(): void };
+        /** Live automation triggers only, with an independent event copy. No replay; cancelled on script unload. */
+        subEvent(eventType: 'automation_triggered', callback: (event: SheHaAutomationEvent) => void): { cancel(): void };
+        /**
+         * Call an HA action while ready. target selects entities/devices/areas; data contains action parameters.
+         * Success confirms HA processed the call, not the physical device state. Catch rejections (error.code).
+         * No automatic retries: after timeout/disconnection the outcome may be unknown.
+         */
+        callService(domain: string, service: string, options?: {
+            target?: { entity_id?: string | string[]; device_id?: string | string[]; area_id?: string | string[]; [key: string]: any };
+            data?: Record<string, any>;
+        }): Promise<{ context: SheHaContext }>;
+    };
     http: {
         fetch(url: string, opts?: RequestInit): Promise<any>;
         sub(path: string, callback: (body: any, req: { params: any; query: any; headers: any }) => any): void;

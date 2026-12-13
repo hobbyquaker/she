@@ -90,4 +90,16 @@ describe('config: environment variables', () => {
         const c = loadConfig(args(), { SHELL: '/bin/zsh' });
         expect('ll' in c).toBe(false);
     });
+
+    test('preserves the optional nested HA configuration without resolving secrets', () => {
+        const file = path.join(tmpDir, 'home-assistant.json');
+        const homeAssistant = { url: 'http://homeassistant.local:8123', tokenSecret: 'homeassistant/token' };
+        fs.writeFileSync(file, JSON.stringify({ homeAssistant }));
+        const c = loadConfig(['--config', file]);
+        expect(c.homeAssistant).toEqual(homeAssistant);
+        expect(c.homeAssistant).not.toHaveProperty('token');
+        expect(loadConfig(args()).homeAssistant).toBeUndefined();
+        fs.writeFileSync(file, JSON.stringify({ homeAssistant: {} }));
+        expect(loadConfig(['--config', file]).homeAssistant).toBeUndefined();
+    });
 });

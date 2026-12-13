@@ -65,6 +65,7 @@ app.use('/she/matter', matterRouter);
 
 // MQTT state snapshot and publish: /she/mqtt/*
 app.use('/she/mqtt', mqttRouter);
+app.use('/she/ha', require('./ha-api').router);
 
 // npm package management: /she/deps/*
 app.use('/she/deps', depsRouter);

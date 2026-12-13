@@ -19,6 +19,7 @@ Every `.js` file loaded by **she** runs in an isolated VM sandbox. All sandbox m
 - [she.secrets](#shesecrets)
 - [she.api — Script HTTP routes](#sheapi----script-http-routes)
 - [she.db — sheDB document store](#shedb----shedb-document-store)
+- [she.ha — Home Assistant state and actions](#sheha----home-assistant-state-and-actions)
 - [she.home — Home model](#shehome----home-model)
 - [she.scene — Scenes](#shescene----scenes)
 - [she.matter — Matter integration](#shematter----matter-integration)
@@ -1099,6 +1100,22 @@ she.schedule('*/1 * * * *', () => {
     she.info('active devices:', devices?.length ?? 0);
 });
 ```
+
+## she.ha -- Home Assistant state and actions
+
+Optional state access and action calls to a Home Assistant instance, separate from the MQTT discovery home model below.
+
+- `she.ha.getState(entityId)` — synchronous deep copy of the HA record, or `undefined`.
+- `she.ha.sub(entityId, (current, previous) => {})` — follow one entity; returns `{ cancel() }`. Deletion delivers `(undefined, previous)`. Unloading the script cancels automatically.
+- `she.ha.subEvent('automation_triggered', (event) => {})` — live automation triggers with independent event copies and no replay; returns `{ cancel() }`, automatically cancelled on unload. Only this event type is supported. Event-subscription failures are separately exposed by `/she/ha/status`.
+- `she.ha.status()` — `disabled`, `loading`, `ready`, or `stale`; stale cache remains readable.
+- `she.ha.callService(domain, service, { target, data })` — Promise of HA's action result, not physical device confirmation. `target` and `data` are optional objects; HA validates action-specific parameters.
+
+Initial hydration is **silent**, and subscribing never replays the current value. Attribute-only changes notify too. Reconnect snapshots reconcile the entire cache before notifying changed entities. Without configuration, reads return `undefined` and subscriptions are inert.
+
+Actions require `ready`; otherwise the Promise rejects without sending. Calls time out after 10 seconds and are never automatically replayed. A timeout, disconnection or script unload after sending leaves the outcome unknown: the action may already have executed. Unloading cancels only local waiting, not the remote action. Success does not write the cache or trigger `sub()`; incoming HA events do.
+
+See [Home Assistant](home-assistant.md) for configuration, secure token setup, the exact record/timestamp shape, action examples, error codes and security boundaries. There are no automatic imports into `she.home`.
 
 ## she.home -- Home model
 

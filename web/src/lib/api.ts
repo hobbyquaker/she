@@ -240,6 +240,9 @@ export interface DaemonStatus {
     cpus?: number;
     /** the main broker's connection is up */
     mqttConnected?: boolean;
+    homeAssistant?: HaStatus;
+    homeAssistantConfigured?: boolean;
+    homeAssistantEvents?: HaEventStatus;
     /** the lag (ms) above which the heartbeat names the blocking script; null when it is off */
     heartbeatThreshold?: number | null;
     /** process.getActiveResourcesInfo() counted by type */
@@ -276,6 +279,62 @@ export interface DaemonStatus {
 
 export function getDaemonStatus(): Promise<DaemonStatus> {
     return request('GET', '/she/status');
+}
+
+// ---- Direct Home Assistant connection (independent of MQTT and sheDB) ----
+
+export type HaStatus = 'disabled' | 'loading' | 'ready' | 'stale';
+export type HaEventStatus = HaStatus | 'error';
+export interface HaContext {
+    id: string | null;
+    parent_id: string | null;
+    user_id: string | null;
+}
+export interface HaState {
+    entity_id: string;
+    state: string;
+    attributes: Record<string, unknown>;
+    last_changed: string;
+    last_updated: string;
+    context: HaContext;
+}
+export interface HaMetadata {
+    configured: boolean;
+    status: HaStatus;
+    eventStatus: HaEventStatus;
+    eventError: 'subscription_rejected' | 'timeout' | null;
+}
+export interface HaSnapshot extends HaMetadata {
+    revision: number;
+    entities: HaState[];
+}
+export interface HaEntityBatch {
+    configured: boolean;
+    revision: number;
+    ts: number;
+    changes: { entity_id: string; current: HaState | null; previous: HaState | null }[];
+}
+export interface HaAutomationEvent {
+    event_type: 'automation_triggered';
+    data: { entity_id: string; name: string; [key: string]: unknown };
+    origin: string;
+    time_fired: string;
+    context: HaContext;
+}
+export type HaLiveMessage =
+    | ({ type: 'ha:entities' } & HaEntityBatch)
+    | { type: 'ha:event'; configured: boolean; ts: number; event: HaAutomationEvent };
+export type HaMessage =
+    | ({ type: 'ha:snapshot' } & HaSnapshot)
+    | ({ type: 'ha:status' } & HaMetadata)
+    | HaLiveMessage;
+
+export function getHaStatus(): Promise<HaMetadata> {
+    return request('GET', '/she/ha/status');
+}
+
+export function fetchHaState(): Promise<HaSnapshot> {
+    return request('GET', '/she/ha/state');
 }
 
 // ---- Home model: devices, rooms and functions kept in sheDB ----

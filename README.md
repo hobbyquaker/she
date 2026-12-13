@@ -8,6 +8,7 @@ Your home, your rules - written in plain JavaScript.
 - **AI assistant** — writes and changes scripts with an inline diff, uses tools to read your topics, scripts, timers and Matter devices; Anthropic, OpenAI-compatible providers or a local Ollama
 - **MQTT** — subscribe, publish, react to state changes with wildcards, conditions and delays; combiners (`and`, `or`, `min`, `max`, `timer`, `link`); `she.mqtt.command` waits until the device's status confirms a command, with retries
 - **Multiple brokers** — one primary broker plus additional ones for scripts (`she.mqtt('<name>')`), with mirror rules between them
+- **Home Assistant** — optional entity state access and action calls through `she.ha`, with a shared live cache and per-script subscriptions
 - **Timing and time** — debounce, throttle, restartable timeouts, retry; cron expressions and solar events (`sunrise`, `sunset`, …); `she.time` for time windows, weekends, public holidays and formatting, correct across daylight-saving changes
 - **Matter** — a built-in Matter controller: control devices from scripts, device health, bindings and groups, multi-admin, firmware updates from the CSA ledger, a Matter ↔ MQTT bridge, and Thread network insight
 - **sheDB** — lightweight document store with map/reduce views, right in the daemon
@@ -35,6 +36,7 @@ Your home, your rules - written in plain JavaScript.
 - [Examples](doc/examples.md) — real-world script patterns
 - [Matter](doc/matter.md) — enabling the controller, pairing devices, Thread, `she.matter` in scripts, troubleshooting
 - [Home model](doc/home-model.md) — devices and entities from Home Assistant discovery in floors, rooms, functions and labels; `she.home`, standard views, room aggregates
+- [Home Assistant](doc/home-assistant.md) — configuration, token storage, `she.ha` state, subscriptions and action calls
 - [Scenes](doc/scenes.md) — stored states of entities that are datapoints themselves: matching, recall, deactivate, groups, topics
 
 ### sheDB
