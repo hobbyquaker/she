@@ -244,10 +244,15 @@ router.post('/disconnect', async (req, res) => {
 
 /** delete she's own long-lived token in HA, with the token itself; false when HA did not */
 async function deleteOwnToken(url, token, name) {
+    let own;
     try {
         const { results } = await _deps.haAuth.wsCommands(url, token, [{ type: 'auth/refresh_tokens' }], { timeoutMs: 5000 });
-        const own = (results[0] || []).filter((t) => t && t.client_name === name && t.type === 'long_lived_access_token');
+        own = (results[0] || []).filter((t) => t && t.client_name === name && t.type === 'long_lived_access_token');
         if (!own.length) return false;
+    } catch {
+        return false;
+    }
+    try {
         await _deps.haAuth.wsCommands(
             url,
             token,
@@ -256,7 +261,14 @@ async function deleteOwnToken(url, token, name) {
         );
         return true;
     } catch {
-        return false;
+        // HA closes the connection as soon as the token it runs on is deleted, before it sends the result:
+        // whether the token is gone shows only in a new connection, which HA then refuses
+        try {
+            await _deps.haAuth.wsCommands(url, token, [], { timeoutMs: 5000 });
+            return false;
+        } catch (e) {
+            return e?.code === 'auth_invalid';
+        }
     }
 }
 

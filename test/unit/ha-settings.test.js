@@ -434,6 +434,36 @@ describe('ha-api settings routes', () => {
         expect(s).toMatchObject({ url: '', tokenStored: false, status: 'disabled' });
     });
 
+    it('counts the token as deleted when HA drops the connection that used it and then refuses it', async () => {
+        secrets.set('homeassistant', 'token', 'LLAT', { secret: true });
+        fs.writeFileSync(configPath, JSON.stringify({ homeAssistant: { url: 'http://ha:8123', tokenSecret: 'homeassistant/token', tokenName: 'mine' } }));
+        auth.wsCommands
+            .mockImplementationOnce(async () => ({ results: [[{ id: 'x', client_name: 'mine', type: 'long_lived_access_token' }]] }))
+            .mockImplementationOnce(async () => {
+                throw new Error('Home Assistant closed the connection');
+            })
+            .mockImplementationOnce(async () => {
+                throw Object.assign(new Error('Home Assistant refused the token'), { code: 'auth_invalid' });
+            });
+        const r = await post('/disconnect', { removeToken: true });
+        expect(await r.json()).toEqual({ ok: true, revoked: true });
+        expect(auth.wsCommands).toHaveBeenLastCalledWith('http://ha:8123', 'LLAT', [], { timeoutMs: 5000 });
+        expect(secrets.has('homeassistant/token')).toBe(false);
+    });
+
+    it('does not count the token as deleted when it still works after the connection dropped', async () => {
+        secrets.set('homeassistant', 'token', 'LLAT', { secret: true });
+        fs.writeFileSync(configPath, JSON.stringify({ homeAssistant: { url: 'http://ha:8123', tokenSecret: 'homeassistant/token', tokenName: 'mine' } }));
+        auth.wsCommands
+            .mockImplementationOnce(async () => ({ results: [[{ id: 'x', client_name: 'mine', type: 'long_lived_access_token' }]] }))
+            .mockImplementationOnce(async () => {
+                throw new Error('Home Assistant closed the connection');
+            })
+            .mockImplementationOnce(async () => ({ results: [] }));
+        const r = await post('/disconnect', { removeToken: true });
+        expect(await r.json()).toEqual({ ok: true, revoked: false });
+    });
+
     it('lists what discovery found', async () => {
         const r = await (await fetch(base + '/discover')).json();
         expect(r.instances).toEqual([{ url: 'http://ha:8123', source: 'probe' }]);
