@@ -376,6 +376,8 @@ module.exports = {
     router,
     init,
     metadata,
+    /** the HA connection for other modules (the AI tools), or null */
+    hub: () => _hub,
     _test: {
         setDeps: (d) => {
             _deps = { ...{ haAuth, haFind, secrets }, ...d };

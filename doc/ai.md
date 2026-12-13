@@ -82,6 +82,7 @@ click away with **Approve** in the chat bar (see [below](#approve-what-goes-thro
 | `list_matter_devices`, `get_matter_device`, `get_matter_attribute` | paired Matter devices with their state; one device in full (endpoints, clusters, attributes, the CSA ledger's vendor/product); one attribute |
 | `list_matter_bindings`, `list_matter_groups`, `get_matter_fabrics` | the bindings (a switch driving a device without she) and which endpoints can bind; she's groups with members and state; which controllers a device belongs to |
 | `get_thread_networks`, `get_thread_mesh`, `get_matter_health` | the Thread networks and border routers on the LAN; the mesh with roles, neighbours and link quality (`refresh: true` re-reads the tables); batteries, offline periods, Thread alerts and firmware updates |
+| `search_ha_entities`, `get_ha_entity` | Home Assistant entities of the direct connection (`she.ha`) by id, name, domain or state; an entity's full record — offered only while Home Assistant is connected (Settings → Home Assistant). Without it, the model is told neither about these tools nor about `she.ha` |
 | `list_shedb_docs`, `get_shedb_doc` | sheDB ids and documents, paged, a dotted path into a document |
 | `she_fetch` | a public web page as text |
 | `remember`, `forget` | the facts about the installation the user confirmed (the 🧠 panel in the chat; stored in the data directory) |

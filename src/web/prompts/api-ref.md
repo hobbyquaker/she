@@ -50,6 +50,7 @@ she.mqtt('<name>')                     The same API (sub, pub, get, getProp, age
     the tools search_mqtt_topics / get_mqtt_topic / publish_mqtt take a "broker" argument for an additional broker's topics
 ```
 
+<!-- if:ha -->
 ### Home Assistant (she.ha — direct HA connection, separate from MQTT discovery and she.home)
 Requires daemon homeAssistant config { url, tokenSecret: 'homeassistant/token' }; the token belongs in Secrets, never scripts.
 ```
@@ -67,6 +68,7 @@ she.ha.callService(domain, service, [{ target, data }])   → Promise of HA's re
 ```
 Unload/reload cancels subscriptions and local action waits, not actions already sent to HA. Never log credentials.
 HA entity states 'unknown'/'unavailable' are distinct from integration status. Event subscription failures do not disable states/actions.
+<!-- /if:ha -->
 
 ### Timing helpers (MILLISECONDS, like setTimeout; cleared on unload/reload; pending runs listed by list_timers with kind and name)
 ```

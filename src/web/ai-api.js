@@ -22,7 +22,7 @@ const crypto = require('crypto');
 const path = require('path');
 
 const { buildSystemPrompt, buildSystemPromptParts, houseSection, profileFor, stripThinking, thinkFilter } = require('./ai-context');
-const { TOOL_DEFINITIONS, TOOL_DEFINITIONS_ANTHROPIC, executeTool } = require('./ai-tools');
+const { TOOL_DEFINITIONS, TOOL_DEFINITIONS_ANTHROPIC, HA_TOOLS, executeTool } = require('./ai-tools');
 const aiUsage = require('./ai-usage');
 const { STORAGE_ROOT } = require('../lib/storage');
 const memory = require('./ai-memory');
@@ -251,12 +251,35 @@ async function callAnthropic(config, messages, tools, opts = {}) {
 function systemMessage(context, currentScript, currentView, currentDoc, extraFiles, ai, toolsOffered) {
     const profile = profileFor(ai);
     const house = houseSectionFor();
-    const opts = { profile, house, toolsOffered, budgetChars: Number(ai?.promptBudgetChars) || undefined };
+    const opts = { profile, house, toolsOffered, ha: !!haTools(), budgetChars: Number(ai?.promptBudgetChars) || undefined };
     const { staticText, dynamicText, dropped } = buildSystemPromptParts(context, currentScript ?? null, currentView ?? null, currentDoc ?? null, _store, extraFiles || [], opts);
     _log.debug(
         `ai chat: profile ${profile}, prompt ${Math.round((staticText.length + dynamicText.length) / 100) / 10}k chars (static ${Math.round(staticText.length / 100) / 10}k)${dropped.length ? ', left out ' + dropped.join(', ') : ''}`,
     );
     return { role: 'system', content: dynamicText ? staticText + '\n\n' + dynamicText : staticText, staticText, dynamicText };
+}
+
+/**
+ * The Home Assistant connection for the tools, while HA is configured (switched on, even when it is offline);
+ * null otherwise, and then neither the tools nor the she.ha reference reach the model.
+ */
+function haTools() {
+    const hub = require('./ha-api').hub();
+    return hub?.configured ? { status: () => hub.status() } : null;
+}
+
+/** what the house section says about HA: status, entity count, domains — from the cache keys, no copies */
+function haSummary() {
+    const ha = haTools();
+    if (!ha || !_store?.keys) return null;
+    const domains = new Map();
+    let count = 0;
+    for (const key of _store.keys('ha::')) {
+        count++;
+        const d = key.slice(4).split('.')[0];
+        domains.set(d, (domains.get(d) || 0) + 1);
+    }
+    return { status: ha.status(), count, domains: [...domains] };
 }
 
 /** the derived house section from the daemon's state; empty outside the daemon (tests) */
@@ -268,7 +291,7 @@ function houseSectionFor() {
     try {
         const cfg = _introspect?.config ? _introspect.config() : null;
         const instances = _introspect?.instances ? _introspect.instances() : [];
-        return houseSection(cfg, _store?.mqttEntries ? _store.mqttEntries() : null, instances, _notesProvider() || []);
+        return houseSection(cfg, _store?.mqttEntries ? _store.mqttEntries() : null, instances, _notesProvider() || [], haSummary());
     } catch (e) {
         _log.warn('ai chat: house section: ' + e.message);
         return '';
@@ -408,6 +431,7 @@ async function runToolForChat(name, args, ctx, onEvent) {
 
 /** which tools a request may offer: the ones whose backing the context carries */
 function toolAllowed(name, ctx) {
+    if (HA_TOOLS.has(name)) return !!ctx.ha;
     if (name === 'remember' || name === 'forget') return !!ctx.memory;
     if (name === 'propose_script') return !!(ctx.drafts && ctx.scriptDir);
     if (name === 'publish_mqtt') return !!(ctx.publish && ctx.publish.mode !== 'off' && ctx.publish.send);
@@ -801,6 +825,7 @@ router.post('/prompt', (req, res) => {
             profile: profileFor(ai),
             house: houseSectionFor(),
             toolsOffered: !!context.tools,
+            ha: !!haTools(),
         });
         res.json({ prompt, profile: profileFor(ai) });
     } catch (e) {
@@ -838,6 +863,7 @@ router.post('/chat', async (req, res) => {
                 memory,
                 drafts,
                 publish: publishContext(ai, context, null),
+                ha: haTools(),
             };
             result = await resolveAndGetAnswer(aiWithModel, fullMessages, toolContext, undefined);
         } else if (ai.provider === 'anthropic') {
@@ -903,6 +929,7 @@ router.post('/chat/stream', async (req, res) => {
                 memory,
                 drafts,
                 publish: publishContext(ai, context, send),
+                ha: haTools(),
             };
             const { message, detail, usage, last } = await resolveAndGetAnswer(aiWithModel, fullMessages, toolContext, send);
             if (!message || !message.trim()) throw new Error('The model returned an empty answer' + (detail ? ` (${detail})` : ''));

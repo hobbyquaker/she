@@ -11,6 +11,9 @@ she.mqtt.announce({ component: 'switch', name, state_topic, command_topic, rooms
 she.mqtt.or(srcs[], target) / and   publish 1 when any / all sources are truthy, else 0
 she.mqtt('<name>').sub / pub / get / command   the same API on an additional broker (config "brokers"); she.mqtt itself is the primary
 she.home.entities({ room, function })  entity summaries { id, name, rooms, functions, component, state_topic, command_topic } of the home model; she.home.sub(sel, cb), rooms(), floors(), assign(id, patch)
+<!-- if:ha -->
+she.ha.getState(entityId) → { entity_id, state, attributes, last_changed, … } | undefined; she.ha.sub(entityId, (cur, prev) => …); await she.ha.callService('light', 'turn_on', { target: { entity_id }, data }) — Home Assistant directly, not MQTT
+<!-- /if:ha -->
 she.schedule('0 7 * * *', cb)       cron string, Date, or 'sunrise' / 'sunset' with { shift: seconds }
 she.http.fetch(url, [opts])         → Promise<{ body, code, headers }>
 she.debug / info / warn / error     logging

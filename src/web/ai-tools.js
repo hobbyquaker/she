@@ -620,6 +620,48 @@ const TOOL_DEFINITIONS = [
     },
 ];
 
+// Home Assistant's entities through the direct connection (she.ha); offered only while HA is configured
+TOOL_DEFINITIONS.push(
+    {
+        type: 'function',
+        function: {
+            name: 'search_ha_entities',
+            description:
+                'Search the Home Assistant entities of the direct HA connection (she.ha): entity id, friendly name, state. ' +
+                'Words narrow the result (all must match the id or the name, case-insensitive). Not MQTT topics: HA entities are read with she.ha in scripts.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: { type: 'string', description: 'Words that must all occur in the entity id or friendly name, e.g. "kitchen light".' },
+                    domain: { type: 'string', description: 'Only this domain, e.g. "light", "sensor", "binary_sensor", "climate".' },
+                    state: { type: 'string', description: 'Only entities in this state, e.g. "on", "unavailable".' },
+                    offset: { type: 'number', description: 'Skip this many results (paging).' },
+                    limit: { type: 'number', description: 'At most this many results (default 50, max 200).' },
+                },
+                required: [],
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_ha_entity',
+            description: 'The full record of Home Assistant entities (state, every attribute, last_changed, last_updated) from the direct HA connection.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    entity_id: { type: 'string', description: 'The entity id, e.g. "light.kitchen".' },
+                    entity_ids: { type: 'array', items: { type: 'string' }, description: 'Several entity ids in one call (up to 20).' },
+                },
+                required: [],
+            },
+        },
+    },
+);
+
+/** the tools that need the Home Assistant connection */
+const HA_TOOLS = new Set(['search_ha_entities', 'get_ha_entity']);
+
 /** Same definitions in Anthropic tool format. */
 const TOOL_DEFINITIONS_ANTHROPIC = TOOL_DEFINITIONS.map((t) => ({
     name: t.function.name,
@@ -655,6 +697,10 @@ async function runTool(name, args, ctx) {
                 return toolSearchMqttTopicsMulti(args, ctx.store);
             case 'get_mqtt_topic':
                 return toolGetMqttTopics(args, ctx.store);
+            case 'search_ha_entities':
+                return toolSearchHaEntities(args, ctx);
+            case 'get_ha_entity':
+                return toolGetHaEntity(args, ctx);
             case 'read_script':
                 return toolReadScripts(args, ctx.scriptDir, ctx.introspect);
             case 'get_script_logs':
@@ -1824,6 +1870,67 @@ function toolGetMqttTopic({ topic, broker }, store) {
     return `${topic}: ${JSON.stringify(obj.val)}\n  last updated: ${ts}\n  last changed: ${lc}`;
 }
 
+const HA_PREFIX = 'ha::';
+
+function haUnavailable(ctx) {
+    if (!ctx.ha) return 'Home Assistant is not connected (Settings → Home Assistant).';
+    if (!ctx.store) return 'state store not available.';
+    return null;
+}
+
+function toolSearchHaEntities(args, ctx) {
+    const off = haUnavailable(ctx);
+    if (off) return off;
+    const words = String(args?.query || '')
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean);
+    const domain = typeof args?.domain === 'string' ? args.domain.trim().toLowerCase().replace(/\.$/, '') : '';
+    const state = typeof args?.state === 'string' ? args.state.trim().toLowerCase() : '';
+    const offset = Math.max(0, Number(args?.offset) || 0);
+    const limit = Math.min(200, Math.max(1, Number(args?.limit) || 50));
+    const hits = [];
+    for (const key of ctx.store.keys(HA_PREFIX).sort()) {
+        const rec = ctx.store.get(key);
+        if (!rec) continue;
+        const id = key.slice(HA_PREFIX.length);
+        if (domain && id.split('.')[0] !== domain) continue;
+        if (state && String(rec.state).toLowerCase() !== state) continue;
+        const name = String(rec.attributes?.friendly_name || '');
+        const hay = (id + ' ' + name).toLowerCase();
+        if (words.length && !words.every((w) => hay.includes(w))) continue;
+        hits.push({ id, name, rec });
+    }
+    const status = ctx.ha.status ? ctx.ha.status() : 'ready';
+    const head = `${hits.length} entit${hits.length === 1 ? 'y' : 'ies'} matched${status !== 'ready' ? ` (connection ${status}: the values may be stale)` : ''}`;
+    if (!hits.length) return head + '. Try fewer words, or search_ha_entities with only a domain.';
+    const page = hits.slice(offset, offset + limit);
+    const lines = page.map(({ id, name, rec }) => {
+        const unit = rec.attributes?.unit_of_measurement ? ' ' + rec.attributes.unit_of_measurement : '';
+        return `${id}: ${JSON.stringify(rec.state)}${unit}${name ? ` — ${name}` : ''} (changed ${rec.last_changed})`;
+    });
+    const rest = hits.length - offset - page.length;
+    return [head + ':', ...lines, ...(rest > 0 ? [`… ${rest} more: call again with offset ${offset + page.length}, or narrow the query.`] : [])].join('\n');
+}
+
+function toolGetHaEntity(args, ctx) {
+    const off = haUnavailable(ctx);
+    if (off) return off;
+    const ids = (Array.isArray(args?.entity_ids) ? args.entity_ids : [])
+        .concat(typeof args?.entity_id === 'string' ? [args.entity_id] : [])
+        .map((x) => String(x).trim())
+        .filter(Boolean)
+        .slice(0, 20);
+    if (!ids.length) return 'entity_id is required.';
+    return ids
+        .map((id) => {
+            const rec = ctx.store.get(HA_PREFIX + id);
+            if (!rec) return `${id}: not found. Use search_ha_entities to find the id.`;
+            return `${id}: ${JSON.stringify({ state: rec.state, attributes: rec.attributes, last_changed: rec.last_changed, last_updated: rec.last_updated })}`;
+        })
+        .join('\n');
+}
+
 function toolListShedbDocs({ filter = '', offset = 0, limit = 200 }) {
     try {
         const core = require('./shedb').getCore();
@@ -2230,6 +2337,7 @@ async function toolGetMatterHealth({ node } = {}) {
 module.exports = {
     TOOL_DEFINITIONS,
     TOOL_DEFINITIONS_ANTHROPIC,
+    HA_TOOLS,
     executeTool,
     _internal: {
         isPrivateAddress,

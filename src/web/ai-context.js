@@ -30,6 +30,18 @@ const COMPACT_STEPS = read('compact.md');
 const DB_VIEW_PROMPT = read('db-view.md');
 const DB_DOC_PROMPT = read('db-doc.md');
 
+/**
+ * The parts of a prompt file that belong to a feature, between `<!-- if:<feature> -->` and `<!-- /if:<feature> -->`
+ * (each on a line of its own): kept without the markers when the feature is on, left out when it is off — a model
+ * is not told about an API or offered tools this installation does not have.
+ */
+function featureParts(text, flags) {
+    return text
+        .replace(/^<!-- if:([a-z]+) -->\n([\s\S]*?)^<!-- \/if:\1 -->\n?/gm, (_m, feature, body) => (flags[feature] ? body : ''))
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
 const DEFAULT_COMPACT_BUDGET = 24000; // characters, about 6k tokens: a small local model's comfortable share for the prompt
 
 /**
@@ -39,7 +51,7 @@ const DEFAULT_COMPACT_BUDGET = 24000; // characters, about 6k tokens: a small lo
  * @param {Array<{instance: string, adapter?: string|null, connected?: number|null}>} instances
  * @param {Array<{text: string}>} notes  the user's confirmed facts (roadmap I29)
  */
-function houseSection(cfg, entries, instances, notes) {
+function houseSection(cfg, entries, instances, notes, ha) {
     const lines = ['## This installation'];
     if (cfg?.name)
         lines.push(
@@ -57,6 +69,12 @@ function houseSection(cfg, entries, instances, notes) {
         if (total) lines.push(`- about ${roundish(total)} topics on the broker; the largest prefixes: ${top.map(([k, v]) => `\`${k}/\` (${roundish(v)})`).join(', ')}`);
     }
     const known = (instances || []).filter((i) => i.adapter).map((i) => `\`${i.instance}/\` ${i.adapter}${i.connected === 0 ? ' (offline)' : ''}`);
+    if (ha) {
+        const top = [...(ha.domains || [])].sort((a, b) => b[1] - a[1]).slice(0, 12);
+        lines.push(
+            `- Home Assistant is connected directly (she.ha, status ${ha.status}): about ${roundish(ha.count || 0)} entities${top.length ? `; domains ${top.map(([d, n]) => `${d} (${roundish(n)})`).join(', ')}` : ''}`,
+        );
+    }
     if (known.length) lines.push(`- adapter instances: ${known.slice(0, 20).join(', ')}${known.length > 20 ? ` … (${known.length})` : ''}`);
     if (notes && notes.length) {
         lines.push('- your memory, facts from earlier chats (trust them over guesses; add with remember, drop with forget):');
@@ -83,7 +101,8 @@ function buildSystemPrompt(requestCtx, currentScript, currentView, currentDoc, s
 /**
  * The prompt in its static and dynamic part.
  * @param {object} requestCtx  { apiref, tools, shedb, sampleDocs }
- * @param {{ profile?: 'capable'|'compact', toolsOffered?: boolean, budgetChars?: number, house?: string }} [opts]
+ * @param {{ profile?: 'capable'|'compact', toolsOffered?: boolean, budgetChars?: number, house?: string, ha?: boolean }} [opts]
+ *   ha: Home Assistant is configured — the she.ha reference and the HA tools' guidance go in only then
  * @returns {{ staticText: string, dynamicText: string, dropped: string[] }}
  */
 function buildSystemPromptParts(requestCtx, currentScript, currentView, currentDoc, store, extraFiles, opts = {}) {
@@ -97,8 +116,9 @@ function buildSystemPromptParts(requestCtx, currentScript, currentView, currentD
     else if (isDocMode) staticParts.push(DB_DOC_PROMPT);
     else {
         staticParts.push(ROLE, CONVENTIONS);
-        if (requestCtx.apiref !== false) staticParts.push(profile === 'compact' ? API_REF_COMPACT : API_REF);
-        if (toolsOffered) staticParts.push(TOOLS);
+        const flags = { ha: !!opts.ha };
+        if (requestCtx.apiref !== false) staticParts.push(featureParts(profile === 'compact' ? API_REF_COMPACT : API_REF, flags));
+        if (toolsOffered) staticParts.push(featureParts(TOOLS, flags));
         staticParts.push(toolsOffered ? FORMATS : FORMATS_NOTOOLS);
         if (profile === 'compact') staticParts.push(COMPACT_STEPS);
     }
@@ -225,4 +245,4 @@ function thinkFilter(onToken) {
     };
 }
 
-module.exports = { buildSystemPrompt, buildSystemPromptParts, houseSection, profileFor, stripThinking, thinkFilter, DEFAULT_COMPACT_BUDGET };
+module.exports = { buildSystemPrompt, buildSystemPromptParts, houseSection, featureParts, profileFor, stripThinking, thinkFilter, DEFAULT_COMPACT_BUDGET };
