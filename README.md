@@ -5,10 +5,10 @@ Your home, your rules - written in plain JavaScript.
 **she** is a Node.js daemon that loads your `.js` scripts into a sandboxed VM and wires them up to MQTT, Matter, and everything else your smart home throws at them. No cloud, no lock-in, no YAML sprawl, no opinionated bloated schemata. Just scripts that do exactly what you (if you want: with the help of the integrated AI assistant) tell them.
 
 - **Scripts** — Monaco-based script editor with dockable panels (files, log, the script's live handlers and timers, AI chat), autocompletion, git integration with an optional AI-written commit message, hot-reload without process restart
-- **AI assistant** — writes and changes scripts with an inline diff, uses tools to read your topics, scripts, timers and Matter devices; Anthropic, OpenAI-compatible providers or a local Ollama
+- **AI assistant** — writes and changes scripts with an inline diff, uses tools to read your topics, scripts, timers, Matter devices and Home Assistant entities, and shows each conversation's tokens, cost and context fill; Anthropic, OpenAI-compatible providers or a local Ollama
 - **MQTT** — subscribe, publish, react to state changes with wildcards, conditions and delays; combiners (`and`, `or`, `min`, `max`, `timer`, `link`); `she.mqtt.command` waits until the device's status confirms a command, with retries
 - **Multiple brokers** — one primary broker plus additional ones for scripts (`she.mqtt('<name>')`), with mirror rules between them
-- **Home Assistant** — optional entity state access and action calls through `she.ha`, with a shared live cache and per-script subscriptions
+- **Home Assistant** — a direct connection over Home Assistant's WebSocket API, set up in the settings: instances found on the network, paired through Home Assistant's own login (or a pasted token), no restart; scripts read entity states, follow entities and automation triggers and call actions through `she.ha`, with a shared live cache; an HA page lists the entities with a live journal
 - **Timing and time** — debounce, throttle, restartable timeouts, retry; cron expressions and solar events (`sunrise`, `sunset`, …); `she.time` for time windows, weekends, public holidays and formatting, correct across daylight-saving changes
 - **Matter** — a built-in Matter controller: control devices from scripts, device health, bindings and groups, multi-admin, firmware updates from the CSA ledger, a Matter ↔ MQTT bridge, and Thread network insight
 - **sheDB** — lightweight document store with map/reduce views, right in the daemon
@@ -21,7 +21,7 @@ Your home, your rules - written in plain JavaScript.
 - **Runtime insight** — a Runtime page with memory, CPU, event loop and MQTT figures over the last day and every handler, timer and schedule with its timings; she publishes its own metrics on `<name>/maintenance/stats`
 - **Services** — optional management of the `xyz2mqtt` adapter instances of your home ([mqtt-smarthome](https://github.com/mqtt-smarthome/mqtt-smarthome) convention): inventory, restart and log level over MQTT, systemd control, journal logs, config forms generated from the adapter's `--config-schema`, install/uninstall/update on the she host
 - **Broker management** — optional Mosquitto management: dynamic user/ACL management via the dynsec plugin (`she.broker.*` script API), listener and TLS configuration, TLS certificate management (server cert self-signed / CSR / import, trusted CA store), bridges to other brokers with a live preview and rollback, SSH-based remote file deployment
-- **Web UI** — script editor, Runtime page, MQTT browser, Matter device manager, sheDB frontend, package manager, secrets, log viewer, broker manager, services manager; optional login (password or reverse proxy)
+- **Web UI** — script editor, Runtime page, MQTT browser, Matter device manager, Home Assistant entities, sheDB frontend, package manager, secrets, log viewer, broker manager, services manager; optional login (password or reverse proxy)
 - **Updates** — stable or beta channel, one-click update from the web UI; also as a Docker image
 
 ## Documentation
@@ -36,7 +36,7 @@ Your home, your rules - written in plain JavaScript.
 - [Examples](doc/examples.md) — real-world script patterns
 - [Matter](doc/matter.md) — enabling the controller, pairing devices, Thread, `she.matter` in scripts, troubleshooting
 - [Home model](doc/home-model.md) — devices and entities from Home Assistant discovery in floors, rooms, functions and labels; `she.home`, standard views, room aggregates
-- [Home Assistant](doc/home-assistant.md) — configuration, token storage, `she.ha` state, subscriptions and action calls
+- [Home Assistant](doc/home-assistant.md) — setup and pairing in the settings, token storage, `she.ha` state, subscriptions and action calls
 - [Scenes](doc/scenes.md) — stored states of entities that are datapoints themselves: matching, recall, deactivate, groups, topics
 
 ### sheDB
