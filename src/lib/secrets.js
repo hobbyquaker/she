@@ -153,9 +153,11 @@ function load() {
         _status = 'ok';
     } catch (err) {
         _status = 'locked';
-        // JSON errors can include the offending file contents. Status is public and logged,
-        // so do not echo malformed ciphertext (or decrypted data) through err.message.
-        _error = /unable to authenticate|auth/i.test(err.message) ? 'wrong key: the file was encrypted with another key' : 'cannot read the encrypted secrets file';
+        // Name the cause, but never through a JSON SyntaxError's message: V8 quotes the offending
+        // input there, which would put file contents (or decrypted secrets) into the public, logged status.
+        const at = err instanceof SyntaxError && /position (\d+)/.exec(err.message);
+        const cause = err instanceof SyntaxError ? 'not valid JSON' + (at ? ` at position ${at[1]}` : '') : err.message;
+        _error = /unable to authenticate|auth/i.test(cause) ? 'wrong key: the file was encrypted with another key' : 'cannot read the file: ' + cause;
     }
     rebuildRedact();
     return status();

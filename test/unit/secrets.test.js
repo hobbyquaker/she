@@ -151,9 +151,15 @@ describe('secrets store', () => {
         fs.writeFileSync(file, 'private-ha-token is not encrypted JSON');
         const st = fresh();
         expect(st.status).toBe('locked');
-        expect(st.error).toBe('cannot read the encrypted secrets file');
+        expect(st.error).toMatch(/^cannot read the file: not valid JSON/);
         expect(JSON.stringify(secrets.status())).not.toContain('private-ha-token');
         expect(secrets.get('homeassistant/token')).toBeUndefined();
+    });
+
+    test('an unreadable file names its cause', () => {
+        secrets.set('g', 'f', 'secret-value');
+        fs.writeFileSync(file, JSON.stringify({ alg: 'rot13' }));
+        expect(fresh()).toMatchObject({ status: 'locked', error: 'cannot read the file: unknown file format' });
     });
 
     test('plain vs secret fields: kind on creation, listed values for plain only, one-way mark', () => {
