@@ -292,19 +292,14 @@ const lineOf = (file) => callerLine(file)?.line ?? null;
 const sandboxModules = [];
 const store = new StateStore();
 const HaClient = require('./lib/ha-client');
-// yargs flattens an empty object away. Preserve its presence for frontend navigation
-// without changing the existing script API's disabled behavior for an empty block.
-let haConfigured = config.homeAssistant !== undefined;
-try {
-    haConfigured ||= Object.hasOwn(JSON.parse(fs.readFileSync(config.config, 'utf8')), 'homeAssistant');
-} catch {
-    // The configuration loader already handles missing/invalid files.
-}
+const haConfigured =
+    config.homeAssistant !== undefined &&
+    (config.homeAssistant === null || typeof config.homeAssistant !== 'object' || Array.isArray(config.homeAssistant) || Object.keys(config.homeAssistant).length > 0);
 
 // Startup only: secrets validates the reference; HaClient validates the URL.
 // Keep the token out of config, and reject plain fields (public in the secrets API).
 let haClient = null;
-if (config.homeAssistant !== undefined) {
+if (haConfigured) {
     const { url, tokenSecret } = config.homeAssistant ?? {};
     const token = secrets.get(tokenSecret);
     const secretField = secrets.list().some((group) => group.fields.some((field) => `${group.name}/${field.name}` === tokenSecret && field.secret));
@@ -315,7 +310,7 @@ if (config.homeAssistant !== undefined) {
         log.warn('Home Assistant: invalid configuration or unavailable token secret');
     }
 }
-const haUnavailableStatus = config.homeAssistant === undefined ? 'disabled' : 'stale';
+const haUnavailableStatus = haConfigured ? 'stale' : 'disabled';
 // Share only HA operations with sandbox modules, never the client or credentials.
 const ha = Object.freeze({
     getState: (entityId) => haClient?.getState(entityId),

@@ -527,7 +527,7 @@ describe('HaClient — real WebSocket transport, compact entity subscription', (
             expect(JSON.stringify(log.warn.mock.calls)).not.toContain(TOKEN);
         });
 
-        it.each(['reject', 'timeout', 'malformed'])('isolates event subscription %s from state and action readiness', async (failure) => {
+        it.each(['reject', 'timeout'])('isolates event subscription %s from state and action readiness', async (failure) => {
             const normal = onRequest;
             onRequest = (socket, message) => {
                 if (message.type !== 'subscribe_events') {
@@ -537,9 +537,6 @@ describe('HaClient — real WebSocket transport, compact entity subscription', (
                 }
                 if (failure === 'reject') {
                     send(socket, { type: 'result', id: message.id, success: false, error: { code: TOKEN, message: TOKEN } });
-                } else if (failure === 'malformed') {
-                    send(socket, { type: 'result', id: message.id, success: true });
-                    send(socket, { type: 'event', id: message.id, event: { ...automation(), context: { id: 42 } } });
                 }
             };
             const socket = await ready();
@@ -549,7 +546,7 @@ describe('HaClient — real WebSocket transport, compact entity subscription', (
             expect(client.metadata()).toEqual({
                 status: 'ready',
                 eventStatus: 'error',
-                eventError: { reject: 'subscription_rejected', timeout: 'timeout', malformed: 'invalid_event' }[failure],
+                eventError: { reject: 'subscription_rejected', timeout: 'timeout' }[failure],
             });
             // Late success/event must not revive a failed subscription.
             send(socket, { type: 'result', id: eventRequest().id, success: true });
@@ -563,6 +560,26 @@ describe('HaClient — real WebSocket transport, compact entity subscription', (
             expect(JSON.stringify(client.metadata())).not.toContain(TOKEN);
             event(socket, { c: { 'light.desk': { '+': { s: 'off', lc: LU } } } });
             await until(() => client.getState('light.desk').state === 'off');
+            expect(connections).toHaveLength(1);
+        });
+
+        it('drops malformed events without disabling later automation events or exposing remote data', async () => {
+            const socket = await ready();
+            await until(() => client.metadata().eventStatus === 'ready');
+            const callback = jest.fn();
+            const observer = jest.fn();
+            client.subEvent('automation_triggered', callback);
+            client.observe(observer);
+            emitAutomation(socket, { ...automation(), context: { id: 42 }, data: { secret: TOKEN } });
+            await until(() => log.warn.mock.calls.some(([message]) => message === 'Home Assistant: invalid automation event'));
+            expect(client.metadata()).toEqual({ status: 'ready', eventStatus: 'ready', eventError: null });
+            expect(callback).not.toHaveBeenCalled();
+            expect(observer).not.toHaveBeenCalled();
+            expect(JSON.stringify(log.warn.mock.calls)).not.toContain(TOKEN);
+            emitAutomation(socket);
+            await until(() => callback.mock.calls.length === 1);
+            expect(callback).toHaveBeenLastCalledWith(automation());
+            expect(observer).toHaveBeenCalledTimes(1);
             expect(connections).toHaveLength(1);
         });
 

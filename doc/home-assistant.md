@@ -33,11 +33,13 @@ Add `homeAssistant` to your existing daemon configuration:
 The default configuration file is `~/.she/config/config.json`. With `--data-dir`, it is `<data-dir>/config/config.json`; `--config` can select another file. There is no dedicated HA configuration form.
 
 Restart the daemon after changing the connection settings or the token. Reloading a script is not enough.
+The token is read only at startup. If Secrets is locked then, unlock it and restart
+the daemon; unlocking alone does not start the HA connection.
 
 ## Status and synchronization
 
 The web UI's **HA** tab appears when HA configuration is present, even if it is invalid
-or the connection is offline.
+or the connection is offline. An empty `homeAssistant: {}` block is treated as not configured.
 The page shows browser/daemon connectivity, HA state readiness and the targeted
 automation event subscription separately. Cached entities remain visible during
 disconnection or reconciliation, explicitly marked stale rather than live.
@@ -58,8 +60,9 @@ It keeps the latest **1,000 entries**, showing at most **200 matching entries**.
 the divider to resize it (or focus the divider and use arrow keys, Home or End),
 collapse it, or use **Clear** to empty it. Collapsing does not pause collection.
 
-Collection starts on your first visit to HA and continues while navigating other tabs,
-like MQTT. It stays only in that browser page's memory: a reload or logout clears it.
+Collection runs only while the HA tab is open; leaving it unsubscribes that browser
+from HA updates. Existing entries stay in that browser page's memory: a reload or logout clears them.
+Returning to HA replaces the entity snapshot without replaying missed journal events.
 Reconnection preserves the entries already seen but cannot recover missed events.
 Initial snapshots, manual refreshes and reconnection reconciliation never create
 journal entries; the daemon stores no HA journal.
@@ -177,6 +180,7 @@ Each received valid event is delivered once to each active subscription; duplica
 The handle exposes idempotent `cancel()`. Unload cancels only that script's listeners, not other scripts or the UI. Callbacks run in the script domain, like `sub()`. Cancellation during dispatch suppresses listeners not yet called; no new subscriptions or callbacks are accepted from an unloaded script. Disabled or stopped integrations return inert handles.
 
 Event subscription failures are independent of `she.ha.status()`: states/actions can remain `ready` while events are unavailable. See the [HTTP API](http-api.md#home-assistant-state-and-events) for the separate event subscription status.
+Malformed automation events are dropped with a credential-safe warning; later valid events continue to be delivered.
 
 ### `she.ha.callService(domain, service, { target, data })`
 

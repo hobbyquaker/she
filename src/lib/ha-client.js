@@ -658,7 +658,7 @@ class HaClient {
                     context: context(incoming.context),
                 };
             } catch {
-                this._setStatus(this._status, 'error', 'invalid_event');
+                this._warn('invalid automation event');
 
                 return;
             }

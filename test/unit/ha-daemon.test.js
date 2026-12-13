@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -29,7 +30,7 @@ describe('daemon-owned Home Assistant lifecycle', () => {
     let dir, dataDir, configFile, reportFile, child, childClosed, output, port, server, url, connections, requests, onRequest, observers;
 
     beforeEach(async () => {
-        dir = fs.mkdtempSync('/tmp/opencode/she-ha-daemon-');
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'she-ha-daemon-'));
         dataDir = path.join(dir, 'data');
         configFile = path.join(dataDir, 'config', 'config.json');
         reportFile = path.join(dir, 'shutdown.json');
@@ -350,9 +351,50 @@ describe('daemon-owned Home Assistant lifecycle', () => {
     it('treats an empty HA config block like an absent integration', async () => {
         await start({});
         await status('disabled');
-        expect((await request('GET', '/she/ha/status')).body).toEqual({ configured: true, status: 'stale', eventStatus: 'stale', eventError: null });
+        expect((await request('GET', '/she/ha/status')).body).toEqual({ configured: false, status: 'disabled', eventStatus: 'disabled', eventError: null });
         expect(connections).toHaveLength(0);
         expect(output).not.toContain('Home Assistant:');
+    });
+
+    it('sends HA data only to subscribed clients and stops on unsubscribe', async () => {
+        await start();
+        await status('ready');
+        const frames = [[], []];
+        const sockets = frames.map((messages) => {
+            const socket = new WebSocket(`ws://127.0.0.1:${port}/she/ws`);
+            observers.push(socket);
+            socket.on('message', (data) => messages.push(JSON.parse(data.toString())));
+
+            return socket;
+        });
+        await Promise.all(sockets.map((socket) => once(socket, 'open')));
+        // A ping/pong round trip orders all earlier server messages without a sleep.
+        const barrier = async (socket) => {
+            const pong = once(socket, 'pong');
+            socket.ping();
+            await pong;
+        };
+        await Promise.all(sockets.map(barrier));
+        expect(frames.flat().filter((frame) => frame.type.startsWith('ha:'))).toEqual([]);
+        send(sockets[0], { type: 'ha:subscribe' });
+        send(sockets[0], { type: 'ha:subscribe' });
+        await barrier(sockets[0]);
+        expect(frames[0].filter((frame) => frame.type === 'ha:snapshot')).toHaveLength(1);
+        send(connections[0], { id: 1, type: 'event', event: { r: ['light.desk'] } });
+        await until(() => frames[0].some((frame) => frame.type === 'ha:entities'));
+        await barrier(sockets[1]);
+        expect(frames[1].filter((frame) => frame.type.startsWith('ha:'))).toEqual([]);
+        send(sockets[0], { type: 'ha:unsubscribe' });
+        await barrier(sockets[0]);
+        send(sockets[1], { type: 'ha:subscribe' });
+        await until(() => frames[1].some((frame) => frame.type === 'ha:snapshot'));
+        const snapshot = frames[1].find((frame) => frame.type === 'ha:snapshot');
+        expect(snapshot).toMatchObject({ revision: 2, entities: [] });
+        const count = frames[0].length;
+        connections[0].terminate();
+        await until(() => frames[1].some((frame) => frame.type === 'ha:status' && frame.status === 'stale'));
+        await barrier(sockets[0]);
+        expect(frames[0].slice(count).filter((frame) => frame.type.startsWith('ha:'))).toEqual([]);
     });
 
     it('serves safe HA snapshots, streams live batches/events and replaces the cache on reconnect without replay', async () => {
@@ -387,6 +429,7 @@ describe('daemon-owned Home Assistant lifecycle', () => {
         }
         const observer = connect();
         await once(observer, 'open');
+        send(observer, { type: 'ha:subscribe' });
         await until(() => frames.some((frame) => frame.type === 'ha:snapshot'));
         expect(frames.find((frame) => frame.type === 'ha:snapshot')).toEqual({ type: 'ha:snapshot', ...snapshot });
         expect(frames.filter((frame) => frame.type === 'ha:event' || frame.type === 'ha:entities')).toEqual([]);
@@ -418,7 +461,9 @@ describe('daemon-owned Home Assistant lifecycle', () => {
         observer.close();
         await once(observer, 'close');
         frames.length = 0;
-        await once(connect(), 'open');
+        const reconnected = connect();
+        await once(reconnected, 'open');
+        send(reconnected, { type: 'ha:subscribe' });
         await until(() => frames.some((frame) => frame.type === 'ha:snapshot'));
         expect(frames.filter((frame) => frame.type === 'ha:event' || frame.type === 'ha:entities')).toEqual([]);
         expect((await request('GET', '/api/automation/events')).body).toEqual([payload]);
@@ -447,6 +492,8 @@ describe('daemon-owned Home Assistant lifecycle', () => {
         const frames = [];
         observer.on('message', (data) => frames.push(JSON.parse(data.toString())));
         await once(observer, 'open');
+        send(observer, { type: 'ha:subscribe' });
+        await until(() => frames.some((frame) => frame.type === 'ha:snapshot'));
         const emit = () =>
             send(connections[0], {
                 id: requests.find((message) => message.type === 'subscribe_events').id,

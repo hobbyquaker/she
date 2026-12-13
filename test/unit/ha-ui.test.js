@@ -15,6 +15,7 @@ try {
 (ts ? describe : describe.skip)('Home Assistant browser state — actual frontend TypeScript', () => {
     let watchHaState, initialHaState, filterHaEntities, haFriendlyName;
     let appendHaJournal, filterHaJournal, haAttributeChanges, haReceivedTime;
+    let haRowOffsets, haVisibleRows;
     let source, emit, connection, view, browser, pending, journal, live;
     const entity = (id = 'light.desk', state = 'on', name = 'Desk') => ({
         entity_id: id,
@@ -63,6 +64,12 @@ try {
         const journalExports = {};
         vm.runInNewContext(journalCode, { exports: journalExports });
         ({ appendHaJournal, filterHaJournal, haAttributeChanges, haReceivedTime } = journalExports);
+        const virtualCode = ts.transpileModule(fs.readFileSync(path.join(WEB, 'src/lib/ha-virtual.ts'), 'utf8'), {
+            compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+        }).outputText;
+        const virtualExports = {};
+        vm.runInNewContext(virtualCode, { exports: virtualExports });
+        ({ haRowOffsets, haVisibleRows } = virtualExports);
     });
 
     beforeEach(() => {
@@ -373,6 +380,32 @@ try {
         expect(haReceivedTime(ts).length).toBeGreaterThan(3);
     });
 
+    it('virtualizes a large entity list with bounded visible rows at the start, middle and end', () => {
+        const ids = Array.from({ length: 10000 }, (_, index) => `sensor.${index}`);
+        const offsets = haRowOffsets(ids, new Map());
+        expect(offsets).toHaveLength(10001);
+        expect(haVisibleRows(offsets, 0, 540)).toEqual({ start: 0, end: 16, top: 0, total: 540000 });
+        expect(haVisibleRows(offsets, 270000, 540)).toEqual({ start: 4995, end: 5016, top: 269730, total: 540000 });
+        expect(haVisibleRows(offsets, 540000, 540)).toEqual({ start: 9985, end: 10000, top: 539190, total: 540000 });
+    });
+
+    it('keeps a tall expanded entity rendered while scrolling within its measured details', () => {
+        const offsets = haRowOffsets(['light.first', 'light.expanded', 'light.last'], new Map([['light.expanded', 2000]]));
+        expect(offsets).toEqual([0, 54, 2054, 2108]);
+        expect(haVisibleRows(offsets, 1000, 300, 0)).toEqual({ start: 1, end: 2, top: 54, total: 2108 });
+        const collapsed = haRowOffsets(['light.first', 'light.expanded', 'light.last'], new Map([['light.expanded', 54]]));
+        expect(haVisibleRows(collapsed, 1000, 100, 0)).toEqual({ start: 1, end: 3, top: 54, total: 162 });
+    });
+
+    it('handles empty, filtered, resized and reordered virtual lists without stale index-based heights', () => {
+        expect(haVisibleRows([0], 500, 300)).toEqual({ start: 0, end: 0, top: 0, total: 0 });
+        const heights = new Map([['sensor.large', 300]]);
+        expect(haRowOffsets(['sensor.large', 'sensor.small'], heights)).toEqual([0, 300, 354]);
+        expect(haRowOffsets(['sensor.small', 'sensor.large'], heights)).toEqual([0, 54, 354]);
+        expect(haRowOffsets(['sensor.small'], heights)).toEqual([0, 54]);
+        expect(haRowOffsets(['sensor.large'], new Map())).toEqual([0, 54]);
+    });
+
     it('does not display inherited object properties as previous values of added attributes', () => {
         const current = { ...entity(), attributes: JSON.parse('{"__proto__":{"value":1},"constructor":"attribute"}') };
         expect(haAttributeChanges({ ...entity(), attributes: {} }, current)).toEqual([
@@ -383,6 +416,69 @@ try {
 });
 
 (ts ? describe : describe.skip)('browser WebSocket connection lifecycle', () => {
+    it('opts into HA on demand, restores it after reconnect and unsubscribes when the last consumer leaves', () => {
+        jest.useFakeTimers();
+        try {
+            const sockets = [];
+            class FakeSocket {
+                static OPEN = 1;
+                constructor() {
+                    this.readyState = 0;
+                    this.messages = [];
+                    sockets.push(this);
+                }
+                send(message) {
+                    this.messages.push(JSON.parse(message));
+                }
+                open() {
+                    this.readyState = 1;
+                    this.onopen();
+                }
+                close() {
+                    this.readyState = 3;
+                    this.onclose();
+                }
+            }
+            const code = ts.transpileModule(fs.readFileSync(path.join(WEB, 'src/lib/ws.ts'), 'utf8'), {
+                compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+            }).outputText;
+            const exports = {};
+            vm.runInNewContext(code, {
+                exports,
+                WebSocket: FakeSocket,
+                location: { protocol: 'http:', host: 'localhost' },
+                fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve([]) }),
+                setTimeout,
+                clearTimeout,
+            });
+            const stopConnection = exports.subscribeConnection(() => {});
+            sockets[0].open();
+            expect(sockets[0].messages).not.toContainEqual({ type: 'ha:subscribe' });
+            const first = jest.fn();
+            const stopFirst = exports.subscribeHa(first);
+            const second = jest.fn();
+            const stopSecond = exports.subscribeHa(second);
+            expect(sockets[0].messages.filter((message) => message.type === 'ha:subscribe')).toHaveLength(1);
+            sockets[0].onmessage({ data: JSON.stringify({ type: 'ha:snapshot', entities: [] }) });
+            expect(first).toHaveBeenCalledTimes(1);
+            expect(second).toHaveBeenCalledTimes(1);
+            stopFirst();
+            sockets[0].close();
+            jest.advanceTimersByTime(3000);
+            sockets[1].open();
+            expect(sockets[1].messages).toContainEqual({ type: 'ha:subscribe' });
+            stopSecond();
+            expect(sockets[1].messages.at(-1)).toEqual({ type: 'ha:unsubscribe' });
+            sockets[1].onmessage({ data: JSON.stringify({ type: 'ha:event' }) });
+            expect(second).toHaveBeenCalledTimes(1);
+            stopConnection();
+            jest.advanceTimersByTime(6000);
+            expect(sockets).toHaveLength(2);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('reports immediate availability, disconnect and reconnect, and releases lifecycle-only subscriptions', () => {
         jest.useFakeTimers();
         try {

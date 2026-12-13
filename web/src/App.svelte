@@ -621,7 +621,7 @@
         <div class="page-wrap" class:hidden={page !== 'packages'}><Packages /></div>
         {#if stats?.dbEnabled}<div class="page-wrap" class:hidden={page !== 'home'}><Home active={page === 'home'} sub={page === 'home' ? sub : null} onsub={(s) => setSub('home', s)} /></div>{/if}
         <div class="page-wrap" class:hidden={page !== 'mqtt'}><MQTT active={page === 'mqtt'} sub={page === 'mqtt' ? sub : null} onsub={(s) => setSub('mqtt', s)} /></div>
-        {#if haVisited}<div class="page-wrap" class:hidden={page !== 'ha'}><HA /></div>{/if}
+        {#if haVisited}<div class="page-wrap" class:hidden={page !== 'ha'}><HA active={page === 'ha'} /></div>{/if}
         <div class="page-wrap" class:hidden={page !== 'matter'}><Matter active={page === 'matter'} sub={page === 'matter' ? sub : null} onsub={(s) => setSub('matter', s)} /></div>
         <div class="page-wrap" class:hidden={page !== 'broker'}><Security active={page === 'broker'} sub={page === 'broker' ? sub : null} onsub={(s) => setSub('broker', s)} /></div>
         {#if servicesEnabled}<div class="page-wrap" class:hidden={page !== 'adapters'}><Services onstatus={(s, t) => { servicesStatus = s; servicesTitle = t; }} active={page === 'adapters'} sub={page === 'adapters' ? sub : null} onsub={(s) => setSub('adapters', s)} /></div>{/if}

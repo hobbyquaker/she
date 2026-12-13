@@ -107,6 +107,37 @@ export function subscribeRuntime(script: string | null, handler: RuntimeHandlerF
     };
 }
 
+const _haSubscribers = new Set<WsHandler>();
+
+function syncHaSubscription() {
+    if (_ws?.readyState === WebSocket.OPEN) {
+        _ws.send(JSON.stringify({ type: _haSubscribers.size ? 'ha:subscribe' : 'ha:unsubscribe' }));
+    }
+}
+
+/** Receive HA snapshots and live updates only while a page requests them. */
+export function subscribeHa(handler: WsHandler) {
+    const first = _haSubscribers.size === 0;
+    _haSubscribers.add(handler);
+
+    const unsubs = ['ha:snapshot', 'ha:status', 'ha:entities', 'ha:event'].map((type) => subscribeWs(type, handler));
+    if (first) {
+        syncHaSubscription();
+    }
+
+    return () => {
+        if (!_haSubscribers.delete(handler)) {
+            return;
+        }
+
+        if (_haSubscribers.size === 0) {
+            syncHaSubscription();
+        }
+
+        unsubs.forEach((unsubscribe) => unsubscribe());
+    };
+}
+
 function connect() {
     if (_ws) return;
     getHistoryEntries(); // start fetch in parallel with WS handshake
@@ -120,6 +151,7 @@ function connect() {
         }
 
         syncRuntimeSubscription(true);
+        syncHaSubscription();
 
         _connectionHandlers.forEach((handler) => handler(true));
     };

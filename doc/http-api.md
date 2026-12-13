@@ -1268,18 +1268,21 @@ curl -b cookies.txt http://localhost:8080/she/scripts
 
 Authenticated read-only endpoints: `GET /she/ha/status` returns
 `{ configured, status, eventStatus, eventError }`; `GET /she/ha/state` adds
-`{ revision, entities }`. The existing `/she/status.homeAssistant` remains unchanged;
+`{ revision, entities }`. `/she/status.homeAssistant` exposes the integration status;
 `homeAssistantConfigured` and `homeAssistantEvents` expose presence and event status.
-WebSocket welcome/reconciliation uses `ha:snapshot`; live updates use
+Clients opt in with `{ type: 'ha:subscribe' }` and stop with `{ type: 'ha:unsubscribe' }`.
+Only subscribed clients receive HA messages; subscribing sends an immediate snapshot,
+and reconnecting clients must subscribe again. Subscription/reconciliation uses `ha:snapshot`; live updates use
 `ha:status`, `ha:entities`, and `ha:event`. No HA journal is stored by the daemon.
-`configured` reflects configuration presence at startup, independently of connection success.
+`configured` reflects nonempty configuration presence at startup, independently of connection success.
 `status` is `disabled | loading | ready | stale`; `eventStatus` also supports `error`.
-`eventError` is `subscription_rejected | timeout | invalid_event`, or `null`.
+`eventError` is `subscription_rejected | timeout`, or `null`. Malformed events are dropped
+without changing subscription readiness.
 Event-subscription failure does not interrupt states/actions; it is retried on the next HA reconnect.
 
 | WebSocket type | Fields | Meaning |
 | -------------- | ------ | ------- |
-| `ha:snapshot` | REST `/she/ha/state` response fields | Authoritative entity replacement on browser welcome and HA synchronization; not a journal event. |
+| `ha:snapshot` | REST `/she/ha/state` response fields | Authoritative entity replacement on subscription and HA synchronization; not a journal event. |
 | `ha:status` | `configured, status, eventStatus, eventError` | Connection/subscription metadata. |
 | `ha:entities` | `configured, revision, ts, changes` | Atomic live batch: `[{ entity_id, current, previous }]`. Missing previous/current states are `null`. |
 | `ha:event` | `configured, ts, event` | Automation trigger with the [`subEvent()` payload](home-assistant.md#shehasubeventautomation_triggered-callback). |

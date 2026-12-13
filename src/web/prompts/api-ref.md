@@ -50,6 +50,24 @@ she.mqtt('<name>')                     The same API (sub, pub, get, getProp, age
     the tools search_mqtt_topics / get_mqtt_topic / publish_mqtt take a "broker" argument for an additional broker's topics
 ```
 
+### Home Assistant (she.ha — direct HA connection, separate from MQTT discovery and she.home)
+Requires daemon homeAssistant config { url, tokenSecret: 'homeassistant/token' }; the token belongs in Secrets, never scripts.
+```
+she.ha.status()                       'disabled' | 'loading' | 'ready' | 'stale'
+she.ha.getState(entityId)             Synchronous independent copy, or undefined when unknown/deleted/not hydrated/disabled; stale cache stays readable
+    record { entity_id, state, attributes, last_changed, last_updated, context }; state is an HA string, timestamps are HA's UTC ISO strings
+she.ha.sub(entityId, (current, previous) => …)   Exact ID only → { cancel() }; independent copies; addition: previous undefined, deletion: current undefined
+    First hydration is silent; no current-value replay on subscribe. Reconnect reconciles the full cache before notifying only real changes.
+she.ha.subEvent('automation_triggered', event => …)   → { cancel() }; only this event type; live triggers, not automation completion
+    event { event_type, data, origin, time_fired, context }; no replay or persistence, events during disconnect are lost
+she.ha.callService(domain, service, [{ target, data }])   → Promise of HA's result (usually { context }), NOT physical device confirmation
+    e.g. await she.ha.callService('light', 'turn_on', { target: { entity_id: 'light.desk' }, data: { brightness: 128 } })
+    Requires ready; catch failures (HaServiceError, error.code). No automatic retry; timeout/disconnect/unload can leave outcome unknown.
+    Check state before retrying; success does not update the cache optimistically. No public timeout or cancellation-signal option.
+```
+Unload/reload cancels subscriptions and local action waits, not actions already sent to HA. Never log credentials.
+HA entity states 'unknown'/'unavailable' are distinct from integration status. Event subscription failures do not disable states/actions.
+
 ### Timing helpers (MILLISECONDS, like setTimeout; cleared on unload/reload; pending runs listed by list_timers with kind and name)
 ```
 she.timeout(ms, cb, [{ name }])         A restartable timer, created idle → handle.restart([ms]) arms or starts over, cancel(), pending(), remaining()

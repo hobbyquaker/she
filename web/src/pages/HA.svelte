@@ -1,10 +1,11 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
     import { fetchHaState, type HaMessage } from '../lib/api.js';
-    import { subscribeConnection, subscribeWs } from '../lib/ws.js';
+    import { subscribeConnection, subscribeHa } from '../lib/ws.js';
     import { filterHaEntities, haFriendlyName, initialHaState, watchHaState } from '../lib/ha-state.js';
     import { appendHaJournal, filterHaJournal, haAttributeChanges, haReceivedTime, type HaJournalEntry, type HaJournalType } from '../lib/ha-journal.js';
+    import { haRowOffsets, haVisibleRows } from '../lib/ha-virtual.js';
 
+    let { active = true }: { active?: boolean } = $props();
     let view = $state(initialHaState());
     let query = $state('');
     let refresh = $state<(() => Promise<void>) | null>(null);
@@ -16,24 +17,73 @@
     let stopResize = () => {};
     const journalRows = $derived(filterHaJournal(journal, journalQuery, journalType));
     const filtered = $derived(filterHaEntities(view.entities, query));
+    let entityList: HTMLDivElement;
+    let scrollTop = $state(0);
+    let containerHeight = $state(300);
+    let containerWidth = $state(0);
+    let rowHeights = $state(new Map<string, number>());
+    let expanded = $state(new Set<string>());
+    const offsets = $derived(haRowOffsets(filtered.map((entity) => entity.entity_id), rowHeights));
+    const visible = $derived(haVisibleRows(offsets, scrollTop, containerHeight));
+
+    $effect(() => {
+        void query;
+        scrollTop = 0;
+        if (entityList) {
+            entityList.scrollTop = 0;
+        }
+    });
+
+    $effect(() => {
+        // Wrapping and expanded details can change height when the viewport width changes.
+        void containerWidth;
+        rowHeights = new Map();
+    });
+
+    function measureEntity(node: HTMLDetailsElement, id: string) {
+        const measure = () => {
+            const height = node.getBoundingClientRect().height;
+            if (height > 0 && Math.abs((rowHeights.get(id) ?? 0) - height) > 0.5) {
+                const next = new Map(rowHeights);
+                next.set(id, height);
+                rowHeights = next;
+            }
+        };
+        const observer = new ResizeObserver(measure);
+        observer.observe(node);
+
+        return { destroy: () => observer.disconnect() };
+    }
+
+    function toggleEntity(id: string, open: boolean) {
+        if (expanded.has(id) === open) {
+            return;
+        }
+
+        const next = new Set(expanded);
+        if (open) {
+            next.add(id);
+        } else {
+            next.delete(id);
+        }
+        expanded = next;
+    }
+
     const current = $derived(view.connected && view.synchronized && view.metadata?.status === 'ready');
     const eventsCurrent = $derived(view.connected && view.metadata?.eventStatus === 'ready');
     const eventErrors = {
         subscription_rejected: 'Home Assistant rejected the automation event subscription. Check token permissions.',
         timeout: 'Home Assistant did not acknowledge the automation event subscription.',
-        invalid_event: 'Home Assistant sent a malformed automation event.',
     };
 
-    onMount(() => {
+    $effect(() => {
+        if (!active) {
+            return;
+        }
+
         const browser = watchHaState({
             load: fetchHaState,
-            messages: (handler) => {
-                const unsubs = ['ha:snapshot', 'ha:status', 'ha:entities', 'ha:event'].map((type) =>
-                    subscribeWs(type, (message) => handler(message as HaMessage)),
-                );
-
-                return () => unsubs.forEach((unsubscribe) => unsubscribe());
-            },
+            messages: (handler) => subscribeHa((message) => handler(message as HaMessage)),
             connection: subscribeConnection,
         }, (state) => { view = state; }, (message) => { journal = appendHaJournal(journal, message); });
         refresh = browser.refresh;
@@ -137,7 +187,9 @@
         <input id="ha-entity-search" type="search" placeholder="Entity ID or friendly name…" bind:value={query} />
     </div>
 
-    <div class="entity-list" aria-label="Home Assistant entities" aria-busy={view.loading}>
+    <div class="entity-list" aria-label="Home Assistant entities" aria-busy={view.loading}
+        bind:this={entityList} bind:clientHeight={containerHeight} bind:clientWidth={containerWidth}
+        onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}>
         {#if !filtered.length}
             <p class="empty">
                 {#if view.entities.length}No entities match your search.
@@ -146,27 +198,34 @@
                 {:else}No cached entities.{/if}
             </p>
         {/if}
-        {#each filtered as entity (entity.entity_id)}
-            <details class="entity">
-                <summary>
-                    <span class="identity">
-                        <code>{entity.entity_id}</code>
-                        {#if haFriendlyName(entity)}<span class="name">{haFriendlyName(entity)}</span>{/if}
-                    </span>
-                    <span class="state" class:unavailable={entity.state === 'unavailable' || entity.state === 'unknown'}>{entity.state}</span>
-                </summary>
-                <div class="entity-detail">
-                    <dl>
-                        <dt>Last changed (HA)</dt><dd><time datetime={entity.last_changed}>{entity.last_changed}</time></dd>
-                        <dt>Last updated (HA)</dt><dd><time datetime={entity.last_updated}>{entity.last_updated}</time></dd>
-                    </dl>
-                    <h2>Attributes</h2>
-                    <pre>{JSON.stringify(entity.attributes, null, 2)}</pre>
-                    <h2>Context</h2>
-                    <pre>{JSON.stringify(entity.context, null, 2)}</pre>
-                </div>
-            </details>
-        {/each}
+        <div class="entity-space" style:height={`${visible.total}px`}>
+            <div class="entity-rows" style:top={`${visible.top}px`}>
+                {#each filtered.slice(visible.start, visible.end) as entity (entity.entity_id)}
+                    <details class="entity" use:measureEntity={entity.entity_id} open={expanded.has(entity.entity_id)}
+                        ontoggle={(event) => toggleEntity(entity.entity_id, event.currentTarget.open)}>
+                        <summary>
+                            <span class="identity">
+                                <code>{entity.entity_id}</code>
+                                {#if haFriendlyName(entity)}<span class="name">{haFriendlyName(entity)}</span>{/if}
+                            </span>
+                            <span class="state" class:unavailable={entity.state === 'unavailable' || entity.state === 'unknown'}>{entity.state}</span>
+                        </summary>
+                        {#if expanded.has(entity.entity_id)}
+                            <div class="entity-detail">
+                                <dl>
+                                    <dt>Last changed (HA)</dt><dd><time datetime={entity.last_changed}>{entity.last_changed}</time></dd>
+                                    <dt>Last updated (HA)</dt><dd><time datetime={entity.last_updated}>{entity.last_updated}</time></dd>
+                                </dl>
+                                <h2>Attributes</h2>
+                                <pre>{JSON.stringify(entity.attributes, null, 2)}</pre>
+                                <h2>Context</h2>
+                                <pre>{JSON.stringify(entity.context, null, 2)}</pre>
+                            </div>
+                        {/if}
+                    </details>
+                {/each}
+            </div>
+        </div>
     </div>
 
     <section class="journal-panel" style={journalOpen ? `height: ${journalHeight}px` : undefined} aria-label="HA live journal">
@@ -257,6 +316,8 @@
     .search { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
     input { flex: 1; max-width: 560px; min-width: 160px; background: var(--bg-input, var(--bg-app)); color: var(--fg-text); border: 1px solid var(--border); border-radius: 3px; padding: 5px 8px; font: inherit; }
     .entity-list { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+    .entity-space { position: relative; }
+    .entity-rows { position: absolute; left: 0; right: 0; }
     .entity { border-bottom: 1px solid var(--border-sub); }
     summary { display: flex; align-items: center; gap: 12px; padding: 8px 6px; cursor: pointer; list-style: none; }
     summary::before { content: '▸'; color: var(--fg-muted); }

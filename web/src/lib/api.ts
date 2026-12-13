@@ -302,7 +302,7 @@ export interface HaMetadata {
     configured: boolean;
     status: HaStatus;
     eventStatus: HaEventStatus;
-    eventError: 'subscription_rejected' | 'timeout' | 'invalid_event' | null;
+    eventError: 'subscription_rejected' | 'timeout' | null;
 }
 export interface HaSnapshot extends HaMetadata {
     revision: number;
