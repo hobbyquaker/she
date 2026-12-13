@@ -1,8 +1,9 @@
 <script lang="ts">
     import {
         type AiMessage, type AiContext, type AiCurrentView, type AiExtraFile, type AiToolEvent, type OllamaModelInfo,
-        streamChatWithAI, getAiConfig, getAiModels, getOllamaModelInfo, getAiPrompt, type AiConfig,
+        streamChatWithAI, type AiUsageEvent, getAiConfig, getAiModels, getOllamaModelInfo, getAiPrompt, type AiConfig,
     } from '../lib/api.js';
+    import { conversationUsage, contextPercent, fmtCost, fmtTokens, totalTokens, usageTitle } from '../lib/ai-usage.js';
     import { onMount } from 'svelte';
     import hljs from 'highlight.js/lib/core';
     import javascript from 'highlight.js/lib/languages/javascript';
@@ -90,6 +91,8 @@
 
     const configured   = $derived(aiConfig?.configured ?? false);
     const requestBytes = $derived(promptBytes + new TextEncoder().encode(input).length);
+    const convUsage = $derived(conversationUsage(messages));
+    const ctxPct = $derived(contextPercent(convUsage));
     const activeView   = $derived(includeCurrentView ? currentView : null);
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -313,6 +316,7 @@
         messages = [...messages, { role: 'user', content: text }];
         abortController = new AbortController();
         toolEvents = [];
+        let answerUsage: AiUsageEvent | undefined;
 
         try {
             await streamChatWithAI(
@@ -320,8 +324,9 @@
                 (token) => { streamingContent = (streamingContent ?? '') + token; },
                 abortController.signal,
                 (event) => { toolEvents = [...toolEvents, event]; },
+                (u) => { answerUsage = u; },
             );
-            messages = [...messages, { role: 'assistant', content: streamingContent ?? '', toolEvents: toolEvents.length > 0 ? [...toolEvents] : undefined }];
+            messages = [...messages, { role: 'assistant', content: streamingContent ?? '', toolEvents: toolEvents.length > 0 ? [...toolEvents] : undefined, usage: answerUsage }];
             toolEvents = [];
         } catch (e: any) {
             if ((e as Error).name === 'AbortError') {
@@ -503,7 +508,7 @@
         <label title="Let the AI query sheDB documents on demand. Disables real-time streaming.">
             <input type="checkbox" bind:checked={ctxTools} /><span class="checkmark"></span> 😎 Agent
         </label>
-        <span class="req-size">{formatBytes(requestBytes)}</span>
+        <span class="req-size">{#if convUsage.answers}<span class="usage" title={usageTitle(convUsage)}>{fmtTokens(totalTokens(convUsage))} tok{#if convUsage.cost !== undefined} · {fmtCost(convUsage.cost, convUsage.approx)}{/if}{#if ctxPct !== null} · ctx {ctxPct}%{/if}</span> · {/if}{formatBytes(requestBytes)}</span>
     </div>
 
     <!-- File context chips -->
@@ -859,6 +864,7 @@
     .tool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* ── Input area ──────────────────────────────────────────────────────── */
+    .usage { cursor: help; }
     .req-size { margin-left: auto; font-size: 0.7rem; color: var(--fg-dim); white-space: nowrap; flex-shrink: 0; }
 
     .input-row {

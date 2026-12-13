@@ -23,6 +23,7 @@ const path = require('path');
 
 const { buildSystemPrompt, buildSystemPromptParts, houseSection, profileFor, stripThinking, thinkFilter } = require('./ai-context');
 const { TOOL_DEFINITIONS, TOOL_DEFINITIONS_ANTHROPIC, executeTool } = require('./ai-tools');
+const aiUsage = require('./ai-usage');
 const { STORAGE_ROOT } = require('../lib/storage');
 const memory = require('./ai-memory');
 const drafts = require('./ai-drafts');
@@ -178,12 +179,7 @@ async function callOpenAICompat(config, messages, tools, opts = {}) {
 
     const json = await res.json();
     const choice = json.choices?.[0];
-    const usage = json.usage
-        ? {
-              prompt_tokens: json.usage.prompt_tokens,
-              completion_tokens: json.usage.completion_tokens,
-          }
-        : undefined;
+    const usage = aiUsage.openAiUsage(json.usage);
 
     // Detect tool call response — some models return finish_reason 'stop' even with tool calls
     if (choice?.message?.tool_calls?.length) {
@@ -426,6 +422,15 @@ function toolsFor(ai, ctx) {
 async function resolveAndGetAnswer(ai, messages, toolContext, onEvent) {
     const isAnthropic = ai.provider === 'anthropic';
     const tools = toolsFor(ai, toolContext);
+    // every request of the answer counts: the tool rounds, a nudge, the fallback; the last one says how full the context was
+    let usage;
+    let last;
+    const call = async (msgs, withTools) => {
+        const r = isAnthropic ? await callAnthropic(ai, msgs, withTools) : await callOpenAICompat(ai, msgs, withTools);
+        usage = aiUsage.addUsage(usage, r.usage);
+        if (r.usage) last = r.usage;
+        return r;
+    };
     let msgs = messages;
     let toolsUsed = false;
     // The tools stay on offer in every round (up to MAX_TOOL_ROUNDS): a search that was cut short can be refined,
@@ -436,11 +441,11 @@ async function resolveAndGetAnswer(ai, messages, toolContext, onEvent) {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         let result;
         try {
-            result = isAnthropic ? await callAnthropic(ai, msgs, tools) : await callOpenAICompat(ai, msgs, tools);
+            result = await call(msgs, tools);
         } catch (e) {
             if (round === 0) {
                 // Model may not support tool calling — retry without tools
-                result = isAnthropic ? await callAnthropic(ai, msgs) : await callOpenAICompat(ai, msgs);
+                result = await call(msgs);
             } else {
                 throw e;
             }
@@ -459,12 +464,10 @@ async function resolveAndGetAnswer(ai, messages, toolContext, onEvent) {
                             : 'Please provide your complete response as text.',
                     },
                 ];
-                const nudged = isAnthropic
-                    ? await callAnthropic(ai, nudgeMsgs, toolsUsed ? tools : undefined)
-                    : await callOpenAICompat(ai, nudgeMsgs, toolsUsed ? tools : undefined);
-                return { message: nudged.message ?? '', usage: nudged.usage, detail: nudged.message ? undefined : nudged.detail || result.detail };
+                const nudged = await call(nudgeMsgs, toolsUsed ? tools : undefined);
+                return { message: nudged.message ?? '', usage, last, detail: nudged.message ? undefined : nudged.detail || result.detail };
             }
-            return { message: result.message ?? '', usage: result.usage };
+            return { message: result.message ?? '', usage, last };
         }
 
         // Execute tool calls and append results to message history
@@ -502,8 +505,8 @@ async function resolveAndGetAnswer(ai, messages, toolContext, onEvent) {
     // The round cap was reached: ask for the answer with what was gathered (the tools stay defined - the history
     // holds tool_use blocks - but the request asks for text).
     const finalMsgs = [...msgs, { role: 'user', content: 'Please answer now with the information gathered so far; do not call any more tools.' }];
-    const fallback = isAnthropic ? await callAnthropic(ai, finalMsgs, tools) : await callOpenAICompat(ai, finalMsgs, tools);
-    return { message: fallback.message ?? '', usage: fallback.usage, detail: fallback.message ? undefined : fallback.detail };
+    const fallback = await call(finalMsgs, tools);
+    return { message: fallback.message ?? '', usage, last, detail: fallback.message ? undefined : fallback.detail };
 }
 
 // ---------------------------------------------------------------------------
@@ -561,7 +564,8 @@ async function streamOpenAICompat(config, messages, onToken) {
     const res = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model: config.model, messages: plainMessages(messages), stream: true }),
+        // the usage comes as a last chunk without choices (OpenRouter's with the cost)
+        body: JSON.stringify({ model: config.model, messages: plainMessages(messages), stream: true, stream_options: { include_usage: true } }),
     });
 
     if (!res.ok) {
@@ -569,7 +573,16 @@ async function streamOpenAICompat(config, messages, onToken) {
         throw new Error(`LLM API error ${res.status}: ${text.slice(0, 300)}`);
     }
 
-    await parseSseStream(res.body, (json) => json.choices?.[0]?.delta?.content, onToken);
+    let usage;
+    await parseSseStream(
+        res.body,
+        (json) => json.choices?.[0]?.delta?.content,
+        onToken,
+        (json) => {
+            if (json.usage) usage = aiUsage.openAiUsage(json.usage);
+        },
+    );
+    return { usage };
 }
 
 /**
@@ -665,8 +678,49 @@ async function listAnthropicModels(ai) {
     }
     all.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     const names = {};
-    for (const m of all) if (m.display_name) names[m.id] = m.display_name;
+    for (const m of all) {
+        if (m.display_name) names[m.id] = m.display_name;
+        if (m.max_input_tokens) aiUsage.rememberModel(ai, m.id, { context: m.max_input_tokens });
+    }
     return { models: all.map((m) => m.id), names };
+}
+
+/**
+ * GET …/models of an OpenAI-compatible entry; what the list says about context windows and prices (OpenRouter) is
+ * remembered for the usage line.
+ */
+async function fetchOpenAiModels(ai, signal) {
+    const h = { 'Content-Type': 'application/json' };
+    if (ai.apiKey) h['Authorization'] = `Bearer ${ai.apiKey}`;
+    const r = await fetch(openAiUrl(ai, '/models'), { headers: h, signal });
+    if (!r.ok) throw new Error(`models list returned ${r.status}`);
+    const json = await r.json();
+    for (const m of json.data || []) if (m && m.id) aiUsage.rememberModel(ai, m.id, aiUsage.factsFromOpenAiModel(m));
+    return json;
+}
+
+/**
+ * Before the first usage line of an OpenRouter model the chat has not listed yet: read the model list once, so the
+ * line can say how full the context is. Failures are left alone (the line goes without it).
+ */
+const _factsLoaded = new Set();
+async function ensureModelFacts(ai, model) {
+    if (!aiUsage.isOpenRouter(ai) || aiUsage.contextWindow(ai, model)) return;
+    const key = ai.id || ai.provider;
+    if (_factsLoaded.has(key)) return;
+    _factsLoaded.add(key);
+    try {
+        await fetchOpenAiModels(ai, AbortSignal.timeout(5000));
+    } catch (e) {
+        _log.debug('ai models (usage): ' + e.message);
+    }
+}
+
+/** the usage event of an answer, with what is known of the model's window */
+async function answerUsage(ai, usage, last) {
+    if (!usage) return null;
+    await ensureModelFacts(ai, ai.model);
+    return aiUsage.usageEvent(ai, ai.model, usage, last);
 }
 
 // GET /she/ai/models — list available models for the configured provider
@@ -690,12 +744,8 @@ router.get('/models', async (req, res) => {
         } else if (ai.provider === 'anthropic') {
             return res.json(await listAnthropicModels(ai));
         } else {
-            // OpenAI-compatible (OpenAI, LM Studio, self-hosted, …) — GET …/models
-            const h = { 'Content-Type': 'application/json' };
-            if (ai.apiKey) h['Authorization'] = `Bearer ${ai.apiKey}`;
-            const r = await fetch(openAiUrl(ai, '/models'), { headers: h });
-            if (!r.ok) throw new Error(`models list returned ${r.status}`);
-            const json = await r.json();
+            // OpenAI-compatible (OpenAI, OpenRouter, LM Studio, self-hosted, …) — GET …/models
+            const json = await fetchOpenAiModels(ai);
             const models = (json.data || [])
                 .map((m) => m.id)
                 .filter(Boolean)
@@ -796,7 +846,8 @@ router.post('/chat', async (req, res) => {
             result = await callOpenAICompat(aiWithModel, fullMessages);
         }
         if (!result.message || !String(result.message).trim()) throw new Error('The model returned an empty answer' + (result.detail ? ` (${result.detail})` : ''));
-        res.json({ message: result.message, usage: result.usage });
+        const ev = await answerUsage(aiWithModel, result.usage, result.last);
+        res.json({ message: result.message, usage: result.usage, ...(ev ? { cost: ev.cost, approx: ev.approx, context: ev.context, contextWindow: ev.contextWindow } : {}) });
     } catch (e) {
         _log.error('ai chat: ' + e.message);
         res.status(500).json({ error: e.message });
@@ -853,24 +904,23 @@ router.post('/chat/stream', async (req, res) => {
                 drafts,
                 publish: publishContext(ai, context, send),
             };
-            const { message, detail, usage } = await resolveAndGetAnswer(aiWithModel, fullMessages, toolContext, send);
+            const { message, detail, usage, last } = await resolveAndGetAnswer(aiWithModel, fullMessages, toolContext, send);
             if (!message || !message.trim()) throw new Error('The model returned an empty answer' + (detail ? ` (${detail})` : ''));
             if (usage) _log.debug('ai chat: usage ' + JSON.stringify(usage));
             send({ token: message });
+            const ev = await answerUsage(aiWithModel, usage, last);
+            if (ev) send(ev);
         } else {
             let tokens = 0;
             const onToken = (t) => {
                 tokens++;
                 send({ token: t });
             };
-            let streamed;
-            if (ai.provider === 'anthropic') {
-                streamed = await streamAnthropic(aiWithModel, fullMessages, onToken);
-            } else {
-                await streamOpenAICompat(aiWithModel, fullMessages, onToken);
-            }
+            const streamed = ai.provider === 'anthropic' ? await streamAnthropic(aiWithModel, fullMessages, onToken) : await streamOpenAICompat(aiWithModel, fullMessages, onToken);
             if (tokens === 0) throw new Error('The model returned an empty answer');
             if (streamed?.usage) _log.debug('ai chat: usage ' + JSON.stringify(streamed.usage));
+            const ev = await answerUsage(aiWithModel, streamed?.usage);
+            if (ev) send(ev);
         }
 
         res.write('data: [DONE]\n\n');
@@ -1058,6 +1108,9 @@ module.exports = {
     _internal: {
         callAnthropic,
         callOpenAICompat,
+        streamOpenAICompat,
+        streamAnthropic,
+        resolveAndGetAnswer,
         answerText,
         readAiConfig,
         normalizeAiConfig,

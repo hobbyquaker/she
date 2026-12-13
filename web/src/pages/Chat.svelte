@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { decideAiPublish, getAiDraft, setAiDraftStatus, writeScript, type AiNote, getAiMemory, addAiNote, updateAiNote, deleteAiNote, type AiMessage, type AiContext, type AiCurrentScript, type AiExtraFile, type AiToolEvent, type OllamaModelInfo, type AiConversation, streamChatWithAI, getAiConfig, getAiModels, getOllamaModelInfo, getAiPrompt, listConversations, getConversation, saveConversation, deleteConversation, type AiConfig } from '../lib/api.js';
+    import { decideAiPublish, getAiDraft, setAiDraftStatus, writeScript, type AiNote, getAiMemory, addAiNote, updateAiNote, deleteAiNote, type AiMessage, type AiContext, type AiCurrentScript, type AiExtraFile, type AiToolEvent, type AiUsageEvent, type OllamaModelInfo, type AiConversation, streamChatWithAI, getAiConfig, getAiModels, getOllamaModelInfo, getAiPrompt, listConversations, getConversation, saveConversation, deleteConversation, type AiConfig } from '../lib/api.js';
+    import { conversationUsage, contextPercent, fmtCost, fmtTokens, totalTokens, usageTitle } from '../lib/ai-usage.js';
     import { onMount } from 'svelte';
     import { aiApproval, type AiApproval } from '../lib/ai-approval.svelte.js';
     import hljs from 'highlight.js/lib/core';
@@ -221,6 +222,9 @@
     // Can chat if fully configured (model in config) OR if provider is set and a model is selected in the UI
     const canChat = $derived(configured || (!!aiConfig?.provider && !!selectedModel));
     const requestBytes = $derived(promptBytes + new TextEncoder().encode(input).length);
+    // tokens and cost of this conversation, from the usage the answers brought along
+    const convUsage = $derived(conversationUsage(messages));
+    const ctxPct = $derived(contextPercent(convUsage));
     const activeScript = $derived(includeCurrentScript ? currentScript : null);
     // the newest prompt stays at the top of the message list while its answer scrolls under it
     const lastPromptIdx = $derived.by(() => {
@@ -597,6 +601,7 @@
 
         abortController = new AbortController();
         toolEvents = [];
+        let answerUsage: AiUsageEvent | undefined;
 
         try {
             await streamChatWithAI(
@@ -614,10 +619,11 @@
                         else if (event.type === 'publish_request' && aiApproval.publish) void decidePublish(event, true);
                     }
                 },
+                (u) => { answerUsage = u; },
             );
             const answer = streamingContent ?? '';
             const events = [...toolEvents];
-            messages = [...messages, { role: 'assistant', content: answer, toolEvents: events.length > 0 ? events : undefined }];
+            messages = [...messages, { role: 'assistant', content: answer, toolEvents: events.length > 0 ? events : undefined, usage: answerUsage }];
             toolEvents = [];
         } catch (e: any) {
             if ((e as Error).name === 'AbortError') {
@@ -666,6 +672,8 @@
 </script>
 
 <!-- one tool event: a call, a result, a script draft or a publish request (the latter two with their buttons) -->
+{#snippet ctxRing(pct: number, title: string)}<span class="ctx-indicator" {title}><svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="none" stroke="var(--border-sub)" stroke-width="2"/><circle cx="6" cy="6" r="5" fill="none" stroke="{pct > 80 ? 'var(--fg-err)' : pct > 50 ? 'var(--fg-warn)' : 'var(--fg-ok)'}" stroke-width="2" stroke-dasharray="{(pct / 100 * 31.4).toFixed(1)} 31.4" stroke-dashoffset="7.85" stroke-linecap="round"/></svg></span>{/snippet}
+
 {#snippet toolEventView(ev: AiToolEvent)}
             {#if ev.type === 'tool_call' && ev.name === 'run_analysis'}
                 <!-- an analysis still running: its description only, the code would fill the chat -->
@@ -910,7 +918,7 @@
                 <option value="publish" title={publishOn ? APPROVE_TITLES.publish : 'Switch on "Publish" first'} disabled={!publishOn}>scripts + publish</option>
             </select>
         </label>
-        <span class="req-size">{formatBytes(requestBytes)}{#if ollamaInfo?.contextLength}{@const pct = Math.min(100, Math.round(requestBytes / 4 / ollamaInfo.contextLength * 100))}<span class="ctx-indicator" title="~{pct}% of {ollamaInfo.contextLength.toLocaleString()} token context window used"><svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="none" stroke="var(--border-sub)" stroke-width="2"/><circle cx="6" cy="6" r="5" fill="none" stroke="{pct > 80 ? 'var(--fg-err)' : pct > 50 ? 'var(--fg-warn)' : 'var(--fg-ok)'}" stroke-width="2" stroke-dasharray="{(pct / 100 * 31.4).toFixed(1)} 31.4" stroke-dashoffset="7.85" stroke-linecap="round"/></svg></span>{/if}</span>
+        <span class="req-size">{#if convUsage.answers}<span class="usage" title={usageTitle(convUsage)}>{fmtTokens(totalTokens(convUsage))} tok{#if convUsage.cost !== undefined} · {fmtCost(convUsage.cost, convUsage.approx)}{/if}</span><span class="usage-sep">·</span>{/if}{formatBytes(requestBytes)}{#if ctxPct !== null && convUsage.last}{@render ctxRing(ctxPct, `Last request: ${convUsage.last.context?.toLocaleString()} of ${convUsage.last.contextWindow?.toLocaleString()} tokens of the context window (${ctxPct}%)`)}{:else if ollamaInfo?.contextLength}{@const pct = Math.min(100, Math.round(requestBytes / 4 / ollamaInfo.contextLength * 100))}{@render ctxRing(pct, `~${pct}% of ${ollamaInfo.contextLength.toLocaleString()} token context window used`)}{/if}</span>
     </div>
 
     <!-- File context chips -->
@@ -1432,6 +1440,8 @@
         gap: 4px;
     }
     .ctx-indicator { display: inline-flex; align-items: center; vertical-align: middle; }
+    .usage { cursor: help; }
+    .usage-sep { margin: 0 4px; }
 
     /* ── File context chips ───────────────────────────────────────────────── */
     .files-row {

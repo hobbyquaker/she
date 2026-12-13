@@ -25,7 +25,7 @@ The `ai` section of `config.json`, edited on the Config page:
 
 | Field | Meaning |
 | --- | --- |
-| `providers[]` | one entry per provider: `provider` is `anthropic`, `openai` (any OpenAI-compatible endpoint: OpenAI, Groq, Gemini, LM Studio, and self-hosted servers such as llama.cpp's `llama-server`, vLLM, LiteLLM or LocalAI) or `ollama` (Ollama's native API, for its model info and tool-support probe); `baseUrl` for the compatible ones, with or without its `/v1` (`http://host:8080` and `http://host:8080/v1` reach the same `…/v1/chat/completions`; a base URL ending in a version segment or in `/openai` is used as given; without one, `openai` means api.openai.com); `model` the default model of the entry; `apiKey` where the provider or the server needs one — it is sent as `Authorization: Bearer <key>` on every call, Ollama's native ones included (`x-api-key` for Anthropic). `profile` (optional) overrides the prompt profile below. `id` is what the chat remembers; `label` what it shows. |
+| `providers[]` | one entry per provider: `provider` is `anthropic`, `openai` (any OpenAI-compatible endpoint: OpenAI, OpenRouter (`https://openrouter.ai/api/v1`), Groq, Gemini, LM Studio, and self-hosted servers such as llama.cpp's `llama-server`, vLLM, LiteLLM or LocalAI) or `ollama` (Ollama's native API, for its model info and tool-support probe); `baseUrl` for the compatible ones, with or without its `/v1` (`http://host:8080` and `http://host:8080/v1` reach the same `…/v1/chat/completions`; a base URL ending in a version segment or in `/openai` is used as given; without one, `openai` means api.openai.com); `model` the default model of the entry; `apiKey` where the provider or the server needs one — it is sent as `Authorization: Bearer <key>` on every call, Ollama's native ones included (`x-api-key` for Anthropic). `profile` (optional) overrides the prompt profile below. `id` is what the chat remembers; `label` what it shows. |
 | `default` | the entry used when the chat has not chosen one |
 | `toolResultChars` | a tool result longer than this is cut with a note (default 6000); lists page with `offset`/`limit` |
 | `fetchAllow` | hosts the `she_fetch` tool may reach although they are private or local; everything on 10/8, 172.16/12, 192.168/16, localhost and `.lan`/`.local`/`.home` names is refused otherwise |
@@ -40,6 +40,13 @@ The chat has a dropdown for the provider (when more than one is configured) and 
 models come from the API, for Ollama and OpenAI-compatible endpoints from their model lists. A choice made in the
 chat is kept in the browser and dropped when the configured default changes. The journal shows `ai chat: <entry>/<provider> <model>`
 and the token usage per request.
+
+Below the input, the chat shows what the conversation has used so far: its tokens (input, output, cache reads and
+writes in the tooltip, summed over every request of an answer, tool rounds included) and its cost. OpenRouter (an
+`openai` entry with a `baseUrl` on openrouter.ai) reports the cost of every answer; for Anthropic it is computed from
+the list prices of the model and marked `≈`; other providers show tokens only. A ring next to it shows how full the
+last request's context was, from the model's context window (Anthropic's and OpenRouter's model lists; Ollama's model
+info). The usage is kept with the conversation; the provider's bill remains what counts.
 
 ## Tools
 

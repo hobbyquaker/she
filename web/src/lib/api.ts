@@ -1351,6 +1351,27 @@ export interface AiMessage {
     role: 'user' | 'assistant';
     content: string;
     toolEvents?: AiToolEvent[];
+    /** what the answer cost (assistant messages; kept with the conversation) */
+    usage?: AiUsageEvent;
+}
+
+/** the token counts of an answer: input outside the cache, output, cache reads and writes; cost where the provider reports it */
+export interface AiUsage {
+    prompt_tokens: number;
+    completion_tokens: number;
+    cache_read_tokens?: number;
+    cache_write_tokens?: number;
+    cost?: number;
+}
+
+/** sent after an answer: its usage summed over its requests, the cost (approx: from a price list), how full the last request's context was */
+export interface AiUsageEvent {
+    usage: AiUsage;
+    model?: string;
+    cost?: number;
+    approx?: boolean;
+    context?: number;
+    contextWindow?: number;
 }
 
 export interface AiToolEvent {
@@ -1424,7 +1445,11 @@ export interface AiChatRequest {
 
 export interface AiChatResponse {
     message: string;
-    usage?: { prompt_tokens: number; completion_tokens: number };
+    usage?: AiUsage;
+    cost?: number;
+    approx?: boolean;
+    context?: number;
+    contextWindow?: number;
 }
 
 export interface AiProviderEntry {
@@ -1528,7 +1553,7 @@ export function getAiPrompt(body: {
  * onToken is called for each text token; the returned promise resolves when done.
  * Pass an AbortSignal to support cancellation.
  */
-export async function streamChatWithAI(body: AiChatRequest, onToken: (token: string) => void, signal?: AbortSignal, onEvent?: (event: AiToolEvent) => void): Promise<void> {
+export async function streamChatWithAI(body: AiChatRequest, onToken: (token: string) => void, signal?: AbortSignal, onEvent?: (event: AiToolEvent) => void, onUsage?: (usage: AiUsageEvent) => void): Promise<void> {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
 
     const res = await fetch('/she/ai/chat/stream', {
@@ -1563,6 +1588,11 @@ export async function streamChatWithAI(body: AiChatRequest, onToken: (token: str
                     const json = JSON.parse(data) as { token?: string; error?: string; type?: string; name?: string; args?: Record<string, unknown>; content?: string };
                     // a typed event may carry an "error" of its own (an analysis that failed); only an untyped error ends the stream
                     if (json.error && !json.type) throw new Error(json.error);
+                    if (json.type === 'usage') {
+                        const { type: _t, ...u } = json as unknown as AiUsageEvent & { type: string };
+                        onUsage?.(u);
+                        continue;
+                    }
                     if (json.type === 'tool_call' || json.type === 'tool_result') {
                         onEvent?.({ type: json.type, name: json.name ?? '', args: json.args, content: json.content });
                         continue;
