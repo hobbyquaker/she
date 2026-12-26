@@ -172,6 +172,26 @@ describe('services-catalog', () => {
             expect(names(r.packages)).toContain('nokeyword2mqtt');
         });
 
+        test('what a stranger wrote into the package cannot become a script link or break the page', async () => {
+            const evil = (o) => ({ latest: '1.0.0', dependencies: core, maintainers: ['stranger'], ...o });
+            catalog.setFetch(
+                registry({
+                    ...OTHERS,
+                    keyword: ['a2mqtt', 'b2mqtt', 'c2mqtt'],
+                    packages: {
+                        ...OTHERS.packages,
+                        a2mqtt: evil({ repository: 'javascript:alert(1)//github.com/x/y', homepage: 'javascript:alert(1)', mqttInterfaces: { needs: 'network' } }),
+                        b2mqtt: evil({ repository: { url: 'javascript:alert(1)' }, description: { x: 1 }, mqttInterfaces: { needs: ['network', 'network', { a: 1 }] } }),
+                        c2mqtt: evil({ repository: { url: 'https://gitlab.com/x/y.git' }, homepage: 'https://example.org/' }),
+                    },
+                }),
+            );
+            const [a, b, c] = (await catalog.catalog(['hobbyquaker'], { now: 1000 })).others;
+            expect(a).toMatchObject({ repository: 'https://github.com/x/y', homepage: null, mqttInterfaces: { needs: [] } });
+            expect(b).toMatchObject({ repository: null, description: '', mqttInterfaces: { needs: ['network'] } });
+            expect(c).toMatchObject({ repository: 'https://gitlab.com/x/y', homepage: 'https://example.org/' });
+        });
+
         test('a sweep for the old list that ends later does not undo the trust', async () => {
             catalog.setFetch(registry(OTHERS));
             await catalog.catalog(['hobbyquaker']);

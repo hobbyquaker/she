@@ -103,16 +103,29 @@ async function coreDependency(name) {
     return range ? { range, version: latest } : null;
 }
 
+// The fields below are written by whoever published the package, and the page turns them into links.
+function webUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+}
+function repositoryUrl(repo) {
+    const slug = githubSlug(repo);
+    if (slug) return `https://github.com/${slug.owner}/${slug.repo}`;
+    return typeof repo === 'string' ? webUrl(repo.replace(/^git\+/, '').replace(/\.git$/, '')) : null;
+}
+function strings(list) {
+    return Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === 'string'))] : [];
+}
+
 /** Details of a member from the full packument. */
 async function details(name, version) {
     const data = await getJson(`${REGISTRY}/${name}`);
     const v = (data.versions && data.versions[version]) || {};
     const repo = typeof data.repository === 'object' && data.repository ? data.repository.url : data.repository;
     return {
-        description: v.description || data.description || '',
-        homepage: v.homepage || data.homepage || null,
-        repository: typeof repo === 'string' ? repo.replace(/^git\+/, '').replace(/\.git$/, '') : null,
-        mqttInterfaces: v.mqttInterfaces && typeof v.mqttInterfaces === 'object' ? v.mqttInterfaces : null,
+        description: [v.description, data.description].find((d) => typeof d === 'string') || '',
+        homepage: webUrl(v.homepage) || webUrl(data.homepage),
+        repository: repositoryUrl(repo),
+        mqttInterfaces: v.mqttInterfaces && typeof v.mqttInterfaces === 'object' ? { ...v.mqttInterfaces, needs: strings(v.mqttInterfaces.needs) } : null,
         deprecated: typeof v.deprecated === 'string' ? v.deprecated : null,
         maintainers: Array.isArray(data.maintainers) ? data.maintainers.map((m) => m.name).filter(Boolean) : [],
         published: data.time && data.time[version] ? data.time[version] : null,
