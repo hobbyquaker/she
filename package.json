@@ -46,7 +46,7 @@
         "pino-pretty": "^13.0.0",
         "semantic-compare": "^1.0.2",
         "suncalc": "1.9.0",
-        "ws": "^8.21.0",
+        "ws": "^8.23.0",
         "yargs": "^17.0.0"
     },
     "engines": {
