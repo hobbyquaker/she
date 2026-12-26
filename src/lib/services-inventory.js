@@ -13,6 +13,10 @@
  * a `connected` topic without info is a *legacy* instance (pre-core adapters
  * such as hm2mqtt, hue2mqtt) which only supports the connected state.
  *
+ * An adapter that needs a login with a vendor says so, retained, on
+ *   <name>/status/bridge/auth   {state: 'ok' | 'pending' | 'required', url?, code?, expires?, error?}
+ * and starts a new login on <name>/set/bridge/login.
+ *
  * Nothing here talks to MQTT — the API layer publishes to the maintenance
  * topics and clears retained messages; this module only derives the picture
  * and the list of topics a wipe would clear.
@@ -85,6 +89,37 @@ function parseStats(v) {
 }
 
 /**
+ * Parse a `<name>/status/bridge/auth` payload, or null. The url ends up as a link in the browser of
+ * an administrator and anybody on the broker can publish it, so only http(s) addresses pass.
+ * @param {*} val
+ * @returns {{state: 'ok'|'pending'|'required', url: string|null, code: string|null, expires: number|null, error: string|null}|null}
+ */
+function parseAuth(val) {
+    let v = val;
+    if (typeof v === 'string') {
+        try {
+            v = JSON.parse(v);
+        } catch {
+            return null;
+        }
+    }
+    if (v && typeof v === 'object' && !('state' in v) && v.val && typeof v.val === 'object') v = v.val;
+    if (!v || typeof v !== 'object' || !['ok', 'pending', 'required'].includes(v.state)) return null;
+    const text = (x) => (typeof x === 'string' && x ? x.slice(0, 500) : null);
+    let url = null;
+    if (typeof v.url === 'string') {
+        try {
+            const u = new URL(v.url);
+            if (u.protocol === 'https:' || u.protocol === 'http:') url = u.href;
+        } catch {
+            /* not an address */
+        }
+    }
+    const expires = typeof v.expires === 'number' ? v.expires : Date.parse(v.expires);
+    return { state: v.state, url, code: text(v.code), expires: Number.isFinite(expires) ? expires : null, error: text(v.error) };
+}
+
+/**
  * Derive the service inventory from the retained MQTT state.
  *
  * @param {Iterable<[string, {val:*, ts:number, lc?:number}]>} entries  `store.mqttEntries()`
@@ -96,6 +131,7 @@ function analyzeServices(entries, opts = {}) {
     const infos = new Map(); // instance → {info, ts}
     const conns = new Map(); // instance → {connected, ts, lc}
     const stats = new Map(); // instance → {stats, ts}  (<name>/maintenance/stats, core 0.8+)
+    const auths = new Map(); // instance → login state  (<name>/status/bridge/auth)
     const topics = new Set();
 
     for (const [topic, obj] of entries) {
@@ -104,6 +140,11 @@ function analyzeServices(entries, opts = {}) {
         if (slash > 0 && topic.slice(slash) === '/maintenance/stats') {
             const st = parseStats(obj && obj.val);
             if (st) stats.set(topic.slice(0, slash), { stats: st, ts: obj.ts });
+            continue;
+        }
+        if (slash > 0 && topic.slice(slash) === '/status/bridge/auth') {
+            const auth = parseAuth(obj && obj.val);
+            if (auth) auths.set(topic.slice(0, slash), auth);
             continue;
         }
         if (slash <= 0 || topic.indexOf('/', slash + 1) !== -1) continue; // exactly two levels
@@ -152,6 +193,8 @@ function analyzeServices(entries, opts = {}) {
             infoTs: i ? i.ts : null,
             stats: stats.has(instance) && connected !== null && connected > 0 ? { ...stats.get(instance).stats, receivedTs: stats.get(instance).ts } : null,
             statusTopics,
+            // a retained login prompt of a process that is gone leads nowhere
+            auth: info && connected !== null && connected > 0 ? (auths.get(instance) ?? null) : null,
             info,
         });
     }
@@ -199,4 +242,4 @@ function wipeTopics(entries, instance, opts = {}) {
     return { own, discovery: [...discovery].sort() };
 }
 
-module.exports = { analyzeServices, wipeTopics, parseConnected, parseInfo, LOG_LEVELS };
+module.exports = { analyzeServices, wipeTopics, parseConnected, parseInfo, parseAuth, LOG_LEVELS };

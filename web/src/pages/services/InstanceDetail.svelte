@@ -11,6 +11,7 @@
     import { subscribeWs } from '../../lib/ws.js';
     import { fmtLogTs } from '../../lib/format.js';
     import SchemaForm from './SchemaForm.svelte';
+    import LoginBox from './LoginBox.svelte';
     import InstanceFiles from './InstanceFiles.svelte';
 
     let {
@@ -220,6 +221,10 @@
         {#if !managed}<span class="muted tabs-note">{host === null ? 'host not managed — add it on the Adapters page, tab Hosts' : 'not installed on a managed host'}</span>{/if}
     </div>
 
+    {#if mqtt?.auth && mqtt.auth.state !== 'ok'}
+        <div class="login-wrap"><LoginBox {instance} auth={mqtt.auth} /></div>
+    {/if}
+
     {#if tab === 'config'}
         <div class="body">
             {#if cfgLoading}
@@ -279,6 +284,7 @@
                 <dl class="kv">
                     <dt>adapter</dt><dd class="mono">{mqtt.adapter ?? '—'}{#if mqtt.version}{' '}@{mqtt.version}{/if}{#if mqtt.updateAvailable} <span class="badge-upd" title="npm has {mqtt.latestVersion}">update: {mqtt.latestVersion}</span>{/if}</dd>
                     <dt>connected</dt><dd>{connLabel()}{#if mqtt.connectedLc}{' '}· since {fmtDate(mqtt.connectedLc)}{/if}</dd>
+                    {#if mqtt.auth}<dt>login</dt><dd>{mqtt.auth.state === 'ok' ? 'logged in' : 'required'}</dd>{/if}
                     <dt>uptime</dt><dd>{fmtUptime()}</dd>
                     <dt>host</dt><dd>{mqtt.host ?? '—'}{#if mqtt.pid}{' '}· pid {mqtt.pid}{/if}</dd>
                     <dt>spec</dt><dd>{mqtt.spec ?? '—'}</dd>
@@ -328,6 +334,7 @@
     .tabs { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--border); }
     .tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--fg-muted); font-size: 12px; padding: 4px 10px 5px; margin-bottom: -1px; cursor: pointer; }
     .tabs button.active { color: var(--fg); border-bottom-color: var(--accent); }
+    .login-wrap { padding: 10px 12px 0; }
     .body { flex: 1; overflow: auto; padding: 12px; font-size: 12px; }
     .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
     button { background: var(--accent); border: none; color: #fff; padding: 3px 10px; font-size: 12px; border-radius: 3px; cursor: pointer; }

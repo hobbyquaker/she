@@ -81,6 +81,7 @@
             const t = typeof msg.topic === 'string' ? msg.topic : '';
             const parts = t.split('/');
             if (parts.length === 2 && (parts[1] === 'info' || parts[1] === 'connected')) scheduleReload();
+            else if (parts.length === 4 && t.endsWith('/status/bridge/auth')) scheduleReload(); // a login was asked for or done
         });
         const tick = setInterval(() => { now = Date.now(); }, 10000);
         return () => { unsub(); clearInterval(tick); if (reloadTimer) clearTimeout(reloadTimer); };
@@ -219,8 +220,10 @@
         if (!onstatus) return;
         if (shown.length === 0) { onstatus('none', ''); return; }
         const down = shown.filter(r => (r.mqtt ? r.mqtt.connected === 0 || r.mqtt.connected === null : r.unit?.active !== 'active')).map(r => r.instance);
-        const half = shown.filter(r => r.mqtt?.connected === 1).map(r => r.instance);
+        const login = shown.filter(r => r.mqtt?.auth && r.mqtt.auth.state !== 'ok').map(r => r.instance);
+        const half = shown.filter(r => r.mqtt?.connected === 1 && !login.includes(r.instance)).map(r => r.instance);
         if (down.length) onstatus('err', `Down: ${down.join(', ')}`);
+        else if (login.length) onstatus('warn', `Login required: ${login.join(', ')}`);
         else if (half.length) onstatus('warn', `Device offline: ${half.join(', ')}`);
         else onstatus('ok', `${shown.length} service${shown.length === 1 ? '' : 's'} online`);
     });
@@ -332,6 +335,7 @@
     /* ── Helpers ──────────────────────────────────────────────────────────── */
     function connState(r: Row): { cls: 'ok' | 'warn' | 'err' | 'none'; label: string } {
         const m = r.mqtt;
+        if (m?.auth && m.auth.state !== 'ok') return { cls: 'warn', label: 'login required' };
         if (m?.connected === 2) return { cls: 'ok', label: 'online' };
         if (m?.connected === 1) return { cls: 'warn', label: 'device offline' };
         if (m?.connected === 0) return { cls: 'err', label: 'down' };
@@ -504,7 +508,7 @@
                                     {#if r.mqtt?.pid}<span class="muted"> · pid {r.mqtt.pid}</span>{/if}
                                 </td>
                                 <td title={r.mqtt?.connectedLc ? 'since ' + fmtDate(r.mqtt.connectedLc) : ''}>
-                                    <span class="dot {st.cls}"></span>{st.label}
+                                    <span class="dot {st.cls}"></span>{#if r.mqtt?.auth && r.mqtt.auth.state !== 'ok'}<button class="login-link" onclick={() => openDetail(r)}>{st.label}</button>{:else}{st.label}{/if}
                                     {#if r.mqtt?.connected === 0 && r.mqtt.connectedLc}<span class="muted"> {fmtAge(r.mqtt.connectedLc)}</span>{/if}
                                     {#if r.unit && r.unit.unitFile === 'disabled'}<span class="muted"> · disabled</span>{/if}
                                 </td>
@@ -582,6 +586,7 @@
 </div>
 
 <style>
+    .login-link { background: none; border: none; padding: 0; font: inherit; color: var(--fg-brand); text-decoration: underline; cursor: pointer; }
     .svc { flex: 1; display: flex; overflow: hidden; }
     .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
     .drawer { flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden; }

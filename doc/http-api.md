@@ -1098,6 +1098,10 @@ Inventory derived from the retained `<name>/info` and `<name>/connected` topics,
 
 Publish to `<name>/maintenance/set/restart` / `…/loglevel` (body `{ "level": "error" | "warn" | "info" | "debug" }`). **409** for legacy instances and instances running with `--no-maintenance`, **404** unknown instance, **503** without MQTT.
 
+### POST /she/services/instances/:name/login
+
+Asks an adapter with a vendor login for a new login link (publishes to `<name>/set/bridge/login`). The state of the login is the field `auth` of the instance: `{ "state": "ok" | "pending" | "required", "url", "code", "expires", "error" }` from the retained `<name>/status/bridge/auth`, `null` for an adapter without a login or one that is not running. **409** when `auth` is `null`, **404** unknown instance, **503** without MQTT.
+
 ### GET /she/services/instances/:name/retained · DELETE /she/services/instances/:name/retained
 
 What a wipe would clear — `{ "own": ["cul/connected", "cul/info", "cul/status/…"], "discovery": ["homeassistant/device/cul2mqtt_cul/config"] }` — and the wipe itself (empty retained publishes; body `{ "discovery": false }` keeps the HA announcements; `haPrefix` selects a non-default discovery prefix). **409** while the instance is connected.

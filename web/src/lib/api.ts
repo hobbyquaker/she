@@ -2085,6 +2085,15 @@ export function addTrustedCertFromPath(filePath: string): Promise<{ ok: boolean;
 
 // ---- Services (xyz2mqtt adapter instances) ----
 
+export interface ServiceAuth {
+    state: 'ok' | 'pending' | 'required';
+    /** http(s) only, checked by the daemon */
+    url: string | null;
+    code: string | null;
+    expires: number | null;
+    error: string | null;
+}
+
 export interface ServiceInstance {
     instance: string;
     legacy: boolean;
@@ -2104,6 +2113,8 @@ export interface ServiceInstance {
     /** <name>/maintenance/stats (core 0.8+), only while connected; receivedTs = when the broker state saw it */
     stats: { rss: number; heapUsed?: number; heapTotal?: number; cpu?: number; eventLoopLag?: number; uptime?: number; ts?: number; receivedTs: number } | null;
     statusTopics: number;
+    /** <name>/status/bridge/auth of a running adapter that logs in with a vendor; null: it has no login */
+    auth: ServiceAuth | null;
     info: Record<string, unknown> | null;
     latestVersion: string | null;
     updateAvailable: boolean | null;
@@ -2123,6 +2134,11 @@ export function getServiceInstances(refresh = false): Promise<ServicesInventory>
 
 export function restartServiceInstance(name: string): Promise<{ ok: boolean }> {
     return request('POST', `/she/services/instances/${encodeURIComponent(name)}/restart`);
+}
+
+/** Ask the adapter for a new login link; it arrives on <name>/status/bridge/auth. */
+export function requestServiceLogin(name: string): Promise<{ ok: boolean }> {
+    return request('POST', `/she/services/instances/${encodeURIComponent(name)}/login`);
 }
 
 export function setServiceLogLevel(name: string, level: string): Promise<{ ok: boolean }> {
@@ -2232,7 +2248,7 @@ export interface ServiceSchema {
     'description'?: string;
     'properties': Record<string, ServiceSchemaProperty>;
     'required'?: string[];
-    'x-adapter'?: { name: string; version: string; envPrefix: string; mqttInterfaces?: Record<string, unknown> };
+    'x-adapter'?: { name: string; version: string; envPrefix: string; mqttInterfaces?: { setup?: unknown; [key: string]: unknown } };
 }
 
 /** One device an adapter's `--discover` found on its host (I13). */

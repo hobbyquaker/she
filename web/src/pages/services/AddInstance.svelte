@@ -4,9 +4,12 @@
      * from `--config-schema` → `<adapter> --install --name <instance>` via the helper.
      */
     import { onMount, tick } from 'svelte';
-    import { getServiceHosts, getServiceSchema, installService, type ServiceHost, type ServiceSchema, type SheBrokerInfo, type DynsecInfo, type BrokerMode, type DiscoveredDevice, type DiscoverKind } from '../../lib/api.js';
+    import { getServiceHosts, getServiceInstances, getServiceSchema, installService, type ServiceAuth, type ServiceHost, type ServiceSchema, type SheBrokerInfo, type DynsecInfo, type BrokerMode, type DiscoveredDevice, type DiscoverKind } from '../../lib/api.js';
     import SchemaForm from './SchemaForm.svelte';
     import DeviceScan from './DeviceScan.svelte';
+    import LoginBox from './LoginBox.svelte';
+    import SetupHelp from './SetupHelp.svelte';
+    import { subscribeWs } from '../../lib/ws.js';
 
     export interface AddPreset { host: string; adapter: string; n: number }
     let { oninstalled, preset = null, onclose }: { oninstalled?: (host: string, adapter: string, instance: string) => void; preset?: AddPreset | null; onclose?: () => void } = $props();
@@ -139,6 +142,25 @@
         }
     }
 
+    // an adapter with a vendor login asks for it a moment after its start
+    let auth = $state<ServiceAuth | null>(null);
+    $effect(() => {
+        if (!done || !instance) return;
+        const name = instance;
+        let gone = false;
+        const read = async () => {
+            try {
+                const inst = (await getServiceInstances()).instances.find(i => i.instance === name);
+                if (!gone) auth = inst?.auth ?? null;
+            } catch { /* the Instances tab shows it, too */ }
+        };
+        read();
+        const unsub = subscribeWs('mqtt', (msg) => {
+            if ([`${name}/status/bridge/auth`, `${name}/connected`, `${name}/info`].includes(msg.topic)) read();
+        });
+        return () => { gone = true; unsub(); auth = null; };
+    });
+
     async function install() {
         if (!hostName || !adapter || !nameOk || missingRequired.length) return;
         installing = true; error = ''; output = '';
@@ -167,6 +189,7 @@
             <div class="ok-box">
                 <strong>{adapter}@{instance}</strong> installed on {hostName} and started. It shows up in the Instances tab as soon as it publishes <code>{instance}/connected</code>.
             </div>
+            <LoginBox {instance} {auth} showOk />
             <pre class="out mono">{output}</pre>
             {#if onclose}<button class="ghost" onclick={onclose}>← Back to installations</button>{:else}<button class="ghost" onclick={reset}>Add another</button>{/if}
         {:else}
@@ -208,6 +231,7 @@
                 {:else if schemaErr}
                     <div class="err-box">{schemaErr}</div>
                 {:else if schema}
+                    <SetupHelp {schema} />
                     <!-- scanning comes first: the picked device fills in the option the adapter marked
                          and suggests the instance name, so it is the start of the form, not a detail in it -->
                     {#if discover}

@@ -4,7 +4,7 @@
  * Unit tests for src/lib/services-inventory.js (roadmap I4, Tier 0).
  */
 
-const { analyzeServices, wipeTopics, parseConnected, parseInfo } = require('../../src/lib/services-inventory');
+const { analyzeServices, wipeTopics, parseConnected, parseInfo, parseAuth } = require('../../src/lib/services-inventory');
 
 const T = 1700000000000;
 const NOW = T + 90 * 60 * 1000; // 90 min later
@@ -135,6 +135,32 @@ describe('analyzeServices', () => {
         expect(r.instances.map((i) => i.instance)).toEqual(['aaa', 'zzz']);
         expect(r.instances[0].started).toBeNull();
         expect(r.instances[0].uptime).toBeNull();
+    });
+});
+
+describe('vendor login (<name>/status/bridge/auth)', () => {
+    const prompt = { state: 'required', url: 'https://example.com/device?user_code=AB-CD', code: 'AB-CD', expires: new Date(T).toISOString() };
+
+    test('parseAuth accepts objects, JSON strings and {val} wrappers', () => {
+        const parsed = { state: 'required', url: prompt.url, code: 'AB-CD', expires: T, error: null };
+        expect(parseAuth(prompt)).toEqual(parsed);
+        expect(parseAuth({ val: prompt, ts: T })).toEqual(parsed);
+        expect(parseAuth(JSON.stringify({ val: prompt }))).toEqual(parsed);
+        expect(parseAuth({ state: 'ok' })).toEqual({ state: 'ok', url: null, code: null, expires: null, error: null });
+        for (const bad of [null, 'x', 1, [], {}, { state: 'other' }, { val: 'ok' }]) expect(parseAuth(bad)).toBeNull();
+    });
+    test('only http and https addresses become a link', () => {
+        for (const url of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'nonsense', 5]) {
+            expect(parseAuth({ ...prompt, url }).url).toBeNull();
+        }
+    });
+    test('belongs to a running core instance only', () => {
+        const auth = (conn, extra = { 'hc/info': culInfo }) =>
+            analyzeServices(entries({ ...extra, 'hc/connected': conn, 'hc/status/bridge/auth': { val: prompt } }), { now: NOW }).instances[0].auth;
+        expect(auth(1)).toMatchObject({ state: 'required', code: 'AB-CD' });
+        expect(auth(0)).toBeNull();
+        expect(auth(1, {})).toBeNull();
+        expect(analyzeServices(entries({ 'cul/info': culInfo, 'cul/connected': 2 })).instances[0].auth).toBeNull();
     });
 });
 

@@ -149,6 +149,23 @@ describe('maintenance actions', () => {
     });
 });
 
+describe('vendor login', () => {
+    test('a new link is asked for at the adapter', async () => {
+        store.setObject('mqtt::cul/status/bridge/auth', { val: { state: 'required', error: 'expired' }, ts: T, lc: T });
+        const list = await httpRequest('GET', port, '/she/services/instances');
+        expect(list.body.instances.find((i) => i.instance === 'cul').auth).toMatchObject({ state: 'required', error: 'expired' });
+        const r = await httpRequest('POST', port, '/she/services/instances/cul/login');
+        expect(r.status).toBe(200);
+        expect(published).toEqual([{ topic: 'cul/set/bridge/login', payload: 'true', retain: false }]);
+    });
+    test('refused without a login, for unknown and invalid instances', async () => {
+        expect((await httpRequest('POST', port, '/she/services/instances/cul/login')).status).toBe(409);
+        expect((await httpRequest('POST', port, '/she/services/instances/nope/login')).status).toBe(404);
+        expect((await httpRequest('POST', port, '/she/services/instances/a%2Fb/login')).status).toBe(400);
+        expect(published).toEqual([]);
+    });
+});
+
 describe('retained topics', () => {
     test('GET lists what a wipe would clear', async () => {
         const r = await httpRequest('GET', port, '/she/services/instances/old/retained');

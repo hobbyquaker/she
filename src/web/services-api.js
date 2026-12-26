@@ -8,6 +8,7 @@
  *   GET    /she/services/instances                 inventory from retained <name>/info + <name>/connected
  *   POST   /she/services/instances/:name/restart   publish <name>/maintenance/set/restart
  *   POST   /she/services/instances/:name/loglevel  { level } → <name>/maintenance/set/loglevel
+ *   POST   /she/services/instances/:name/login     publish <name>/set/bridge/login (a new login link)
  *   GET    /she/services/instances/:name/retained  topics a wipe would clear
  *   DELETE /she/services/instances/:name/retained  clear them (only while connected = 0)
  *
@@ -179,6 +180,21 @@ router.post('/instances/:name/loglevel', async (req, res) => {
     if (!inst.maintenance) return res.status(409).json({ error: 'instance runs with --no-maintenance' });
     try {
         await publish(`${name}/maintenance/set/loglevel`, level);
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(err.status || 500).json({ error: err.message });
+    }
+});
+
+// POST /she/services/instances/:name/login — ask the adapter for a new login link
+router.post('/instances/:name/login', async (req, res) => {
+    const name = req.params.name;
+    if (!validInstance(name)) return res.status(400).json({ error: 'invalid instance name' });
+    const inst = findInstance(name);
+    if (!inst) return res.status(404).json({ error: 'unknown instance' });
+    if (!inst.auth) return res.status(409).json({ error: 'instance is not running or has no login' });
+    try {
+        await publish(`${name}/set/bridge/login`, 'true');
         res.json({ ok: true });
     } catch (err) {
         res.status(err.status || 500).json({ error: err.message });
