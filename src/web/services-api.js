@@ -44,6 +44,7 @@
  *   PUT    /she/services/hosts/:host/units/:adapter/:instance/file   { path, content, restart? } write it
  *   POST   /she/services/hosts/:host/units/:adapter/:instance/file/create { option, path? } create from the example, point the option at it
  *   GET    /she/services/hosts/:host/adapters/:adapter/asset?path=   a file shipped in the adapter package (example, schema)
+ *   POST   /she/services/catalog/trust                               { publisher } add the author of a listed adapter to services.trustedPublishers
  *   GET    /she/services/catalog[?refresh=1]                         adapters on npm: trusted publishers' packages depending on the core (I7)
  *   POST   /she/services/hosts/:host/adapters/:adapter/install-package   npm install -g a catalog member on a host
  *
@@ -1584,7 +1585,36 @@ router.get('/catalog', async (req, res) => {
         const r = await catalog.catalog(trustedPublishers(req), { force: req.query.refresh === '1' });
         res.json(r);
     } catch (err) {
-        res.status(502).json({ error: 'npm registry: ' + err.message, packages: [], publishers: trustedPublishers(req), errors: [] });
+        res.status(502).json({ error: 'npm registry: ' + err.message, packages: [], others: [], publishers: trustedPublishers(req), errors: [] });
+    }
+});
+
+// POST /she/services/catalog/trust { publisher } — the button next to an adapter by another author.
+// Only somebody whose adapter is on the list: a typo must not trust a stranger.
+router.post('/catalog/trust', async (req, res) => {
+    const publisher = req.body && typeof req.body.publisher === 'string' ? req.body.publisher.toLowerCase() : '';
+    if (!catalog.validPublisher(publisher)) return res.status(400).json({ error: 'publisher must be an npm user name' });
+    const configPath = req.app.locals.configPath;
+    if (!configPath) return res.status(409).json({ error: 'no config file to save it in' });
+    const current = trustedPublishers(req);
+    try {
+        const known = await catalog.catalog(current);
+        if (!current.some((p) => p.toLowerCase() === publisher)) {
+            if (!(known.others || []).some((p) => p.maintainers.some((m) => m.toLowerCase() === publisher))) {
+                return res.status(404).json({ error: `no adapter by ${publisher} in the catalog` });
+            }
+            // read again right before writing: the lookup above may have taken a while
+            const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            const services = cfg.services && typeof cfg.services === 'object' ? cfg.services : {};
+            const before = Array.isArray(services.trustedPublishers) ? services.trustedPublishers : DEFAULT_PUBLISHERS;
+            const next = [...new Set([...before, publisher])];
+            cfg.services = { ...services, trustedPublishers: next };
+            fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
+            catalog.trusted(next);
+        }
+        res.json(await catalog.catalog(trustedPublishers(req)));
+    } catch (err) {
+        res.status(500).json({ error: err.message });
     }
 });
 

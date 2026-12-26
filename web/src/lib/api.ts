@@ -2627,8 +2627,10 @@ export interface CatalogPackage {
 
 export interface Catalog {
     packages: CatalogPackage[];
+    /** adapters by authors who are not trusted (yet), found by the npm keyword; not installable */
+    others?: CatalogPackage[];
     publishers: string[];
-    errors: { publisher?: string; package?: string; error: string }[];
+    errors: { publisher?: string; package?: string; search?: string; error: string }[];
     fetchedAt: number;
     cached: boolean;
     stale?: boolean;
@@ -2639,6 +2641,11 @@ export interface Catalog {
 /** Trusted publishers' packages on npm whose latest version depends on mqtt-interfaces-core (cached 24 h). */
 export function getServicesCatalog(refresh = false): Promise<Catalog> {
     return request('GET', refresh ? '/she/services/catalog?refresh=1' : '/she/services/catalog');
+}
+
+/** Trust the author of an adapter in `others`; answers with the catalog in which it is installable. */
+export function trustServicePublisher(publisher: string): Promise<Catalog> {
+    return request('POST', '/she/services/catalog/trust', { publisher });
 }
 
 export function installServicePackage(host: string, adapter: string): Promise<{ ok: boolean; output: string }> {

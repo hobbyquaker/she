@@ -4,7 +4,7 @@
      * depends on mqtt-interfaces-core — with "install on <host>".
      */
     import { onMount, untrack } from 'svelte';
-    import { getServicesCatalog, getServiceHosts, installServicePackage, type Catalog, type CatalogPackage, type ServiceHost } from '../../lib/api.js';
+    import { getServicesCatalog, getServiceHosts, installServicePackage, trustServicePublisher, type Catalog, type CatalogPackage, type ServiceHost } from '../../lib/api.js';
 
     let {
         oninstalled,
@@ -62,11 +62,29 @@
     function fmtWhen(ts?: number) { return ts ? new Date(ts).toLocaleString() : ''; }
 
     let okHosts = $derived(hosts.filter(h => h.ok));
-    let visible = $derived.by(() => {
-        const list = cat?.packages ?? [];
+    function matching(list: CatalogPackage[]): CatalogPackage[] {
         const q = filter.trim().toLowerCase();
         return q ? list.filter(p => p.name.includes(q) || p.description.toLowerCase().includes(q)) : list;
-    });
+    }
+    let visible = $derived(matching(cat?.packages ?? []));
+    let others = $derived(matching(cat?.others ?? []));
+
+    /** One click: the author becomes a trusted publisher, and the package's install dialog opens. */
+    async function trust(p: CatalogPackage) {
+        busy = p.name; notice = '';
+        try {
+            cat = await trustServicePublisher(p.publisher);
+            window.dispatchEvent(new CustomEvent('she:publishers-changed', { detail: cat.publishers }));
+            notice = `${p.publisher} is trusted now (Settings → Services takes it back).`;
+            const now = cat.packages.find(x => x.name === p.name);
+            if (now && free(now).length) openInstall(now);
+            if (cat.refreshing) { if (poll) clearTimeout(poll); poll = setTimeout(() => load(false), 2000); }
+        } catch (e: any) {
+            notice = e.message ?? String(e);
+        } finally {
+            busy = null;
+        }
+    }
 
     /** where a package is installed: [host label, version] */
     function installedOn(p: CatalogPackage): { host: string; version: string | null }[] {
@@ -152,10 +170,27 @@
                 <div class="muted">No trusted publishers configured — add npm user names under Settings → Services → Trusted publishers.</div>
             {/if}
             {#if cat.errors.length}
-                <div class="warn-box">{#each cat.errors as e, i (i)}<div>{e.publisher ? 'publisher ' + e.publisher : e.package}: {e.error}</div>{/each}</div>
+                <div class="warn-box">{#each cat.errors as e, i (i)}<div>{e.publisher ? 'publisher ' + e.publisher : (e.package ?? e.search)}: {e.error}</div>{/each}</div>
             {/if}
             <div class="muted intro">Packages of the trusted npm publishers whose latest version depends on <span class="mono">mqtt-interfaces-core</span>. Installing runs <span class="mono">npm install -g &lt;adapter&gt;@latest</span> on the host through the helper; instances are created afterwards under <em>Add instance</em>.</div>
-            {#each visible as p (p.name)}
+            {#each visible as p (p.name)}{@render card(p, true)}{/each}
+            {#if (cat.packages.length || cat.others?.length) && visible.length + others.length === 0}<div class="muted">No adapters match.</div>{/if}
+            {#if others.length}
+                <div class="others-head">
+                    <strong>By other authors</strong>
+                    <div class="muted">
+                        Found on npm, not written or checked by she's author. An adapter runs on your host and its installation runs with
+                        root rights, so install only from authors you trust. Trusting one covers all of their adapters and later updates.
+                    </div>
+                </div>
+                {#each others as p (p.name)}{@render card(p, false)}{/each}
+            {/if}
+            {#if output}<pre class="out mono">{output}</pre>{/if}
+        {/if}
+    </div>
+</div>
+
+{#snippet card(p: CatalogPackage, trusted: boolean)}
                 {@const on = installedOn(p)}
                 <div class="pkg">
                     <div class="pkg-head">
@@ -186,7 +221,9 @@
                             <span class="muted">not installed on a managed host</span>
                         {/if}
                         <span class="spacer"></span>
-                        {#if okHosts.length === 0}
+                        {#if !trusted}
+                            <button onclick={() => trust(p)} disabled={busy !== null} title="Adds the npm user {p.publisher} to the trusted publishers">{busy === p.name ? 'One moment…' : `Trust ${p.publisher}${free(p).length ? ' and install' : ''}`}</button>
+                        {:else if okHosts.length === 0}
                             <span class="muted">no reachable host</span>
                         {:else if free(p).length === 0}
                             <span class="muted" title="Updating an installed adapter is done on the Installations tab">on every host</span>
@@ -195,12 +232,7 @@
                         {/if}
                     </div>
                 </div>
-            {/each}
-            {#if cat.packages.length && visible.length === 0}<div class="muted">No adapters match.</div>{/if}
-            {#if output}<pre class="out mono">{output}</pre>{/if}
-        {/if}
-    </div>
-</div>
+{/snippet}
 
 <!-- Where should it go: one npm install per host, so the host is a deliberate choice -->
 {#if installFor}
@@ -247,6 +279,8 @@
     .filter-in { background: var(--bg-app); border: 1px solid var(--border); color: var(--fg); padding: 3px 6px; font-size: 12px; border-radius: 3px; width: 220px; }
     .content { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--fg); }
     .intro { margin-bottom: 4px; }
+    .others-head { margin-top: 14px; max-width: 760px; line-height: 1.5; }
+    .others-head strong { font-size: 13px; }
     .muted { color: var(--fg-muted); font-size: 11px; }
     .warn { color: #d4ac0d; }
     .mono { font-family: var(--font-mono, monospace); }

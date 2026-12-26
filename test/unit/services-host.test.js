@@ -1229,6 +1229,7 @@ describe('adapter files (I10)', () => {
 
 describe('catalog routes (I7)', () => {
     const catalog = require('../../src/lib/services-catalog');
+    let app;
     let server;
     let port;
     let logFile;
@@ -1250,13 +1251,17 @@ describe('catalog routes (I7)', () => {
         catalog.setFetch(async (url, opts) => {
             const u = new URL(url);
             const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+            if ((u.searchParams.get('text') || '').startsWith('keywords:')) return ok({ objects: [{ package: { name: 'tado2mqtt' } }] });
+            if (u.searchParams.get('text') === 'maintainer:stranger') return ok({ objects: [{ package: { name: 'tado2mqtt' } }] });
+            if (u.pathname === '/tado2mqtt' && !((opts && opts.headers && opts.headers.accept) || '').includes('install-v1'))
+                return ok({ name: 'tado2mqtt', maintainers: [{ name: 'stranger' }], time: {}, versions: { '0.1.1': {} } });
             if (u.pathname === '/-/v1/search')
                 return ok({ objects: [{ package: { name: 'wiim2mqtt', version: '0.1.1', description: 'WiiM', publisher: { username: 'hobbyquaker' } } }] });
             if (((opts && opts.headers && opts.headers.accept) || '').includes('install-v1'))
                 return ok({ 'dist-tags': { latest: '0.1.1' }, 'versions': { '0.1.1': { dependencies: { 'mqtt-interfaces-core': '^0.6.0' } } } });
             return ok({ name: 'wiim2mqtt', description: 'WiiM', maintainers: [{ name: 'hobbyquaker' }], time: {}, versions: { '0.1.1': {} } });
         });
-        const app = express();
+        app = express();
         app.use(express.json());
         app.locals.configPath = null;
         app.use('/she/services', api.router);
@@ -1282,6 +1287,37 @@ describe('catalog routes (I7)', () => {
         const r = await httpRequest('POST', port, '/she/services/hosts/local/adapters/wiim2mqtt/install-package');
         expect(r.status).toBe(200);
         expect(calls()[0].args).toEqual(['npm', 'wiim2mqtt', 'install']);
+    });
+
+    test('an adapter by another author: refused, trusted with one request, then installable', async () => {
+        const install = () => httpRequest('POST', port, '/she/services/hosts/local/adapters/tado2mqtt/install-package');
+        const trust = (publisher) => httpRequest('POST', port, '/she/services/catalog/trust', { publisher });
+        const listed = await httpRequest('GET', port, '/she/services/catalog');
+        expect(listed.body.others).toEqual([expect.objectContaining({ name: 'tado2mqtt', publisher: 'stranger' })]);
+        expect((await install()).status).toBe(403);
+        expect((await trust('stranger')).status).toBe(409); // no config file
+
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'she-trust-')), 'config.json');
+        fs.writeFileSync(file, JSON.stringify({ name: 'x', services: { enabled: true, hosts: [{ name: 'local' }] } }));
+        app.locals.configPath = file;
+        try {
+            expect((await trust('bad name!')).status).toBe(400);
+            expect((await trust('somebody-else')).status).toBe(404);
+            expect(JSON.parse(fs.readFileSync(file, 'utf8')).services.trustedPublishers).toBeUndefined();
+
+            const r = await trust('Stranger');
+            expect(r.status).toBe(200);
+            expect(r.body.packages.map((p) => p.name)).toEqual(['tado2mqtt', 'wiim2mqtt']);
+            expect(r.body.others).toEqual([]);
+            expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({
+                name: 'x',
+                services: { enabled: true, hosts: [{ name: 'local' }], trustedPublishers: ['hobbyquaker', 'stranger'] },
+            });
+            expect((await install()).status).toBe(200);
+            expect(calls().at(-1).args).toEqual(['npm', 'tado2mqtt', 'install']);
+        } finally {
+            app.locals.configPath = null;
+        }
     });
 });
 

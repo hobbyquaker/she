@@ -5,6 +5,9 @@
  * version depends on mqtt-interfaces-core. No keyword, no registration — depending on the core
  * is the membership criterion.
  *
+ * Adapters of anybody else are found by the npm keyword `mqtt-interfaces` and listed separately, in
+ * `others`: they are shown, but not installable until the user trusts one of their maintainers.
+ *
  *   1. registry search `maintainer:<publisher>` (official, one request per publisher)
  *   2. abbreviated packument per hit (`application/vnd.npm.install-v1+json`, small) → keep the
  *      package when `versions[dist-tags.latest].dependencies` has mqtt-interfaces-core
@@ -19,6 +22,9 @@ const fs = require('fs');
 const path = require('path');
 
 const CORE = 'mqtt-interfaces-core';
+const KEYWORD = 'mqtt-interfaces';
+/** The keyword is free for everybody: a limit on what one sweep looks up. */
+const MAX_OTHERS = 100;
 const REGISTRY = 'https://registry.npmjs.org';
 const GITHUB_API = 'https://api.github.com';
 const TTL = 24 * 60 * 60 * 1000;
@@ -74,6 +80,17 @@ async function packagesOf(publisher) {
         .map((o) => o.package)
         .filter((p) => p && typeof p.name === 'string' && p.name !== CORE && !p.name.startsWith('@'))
         .map((p) => ({ name: p.name, version: p.version, description: p.description || '', date: p.date || null, publisher: (p.publisher && p.publisher.username) || publisher }));
+}
+
+/** Names of the packages carrying the keyword; the search is where a stranger's adapter turns up. */
+async function packagesByKeyword() {
+    const data = await getJson(`${REGISTRY}/-/v1/search?text=${encodeURIComponent('keywords:' + KEYWORD)}&size=250`);
+    return (data.objects || []).map((o) => o.package && o.package.name).filter((n) => typeof n === 'string' && validPackage(n) && n !== CORE);
+}
+
+/** Unscoped package names only, as the helper installs them. */
+function validPackage(name) {
+    return /^[a-z0-9][a-z0-9._-]{0,213}$/.test(name);
 }
 
 /** Does the latest version depend on the core? Returns the range or null. */
@@ -132,11 +149,12 @@ async function githubInfo(repository) {
 /**
  * Sweep the registry for the trusted publishers' adapters.
  * @param {string[]} publishers
- * @returns {Promise<{packages: object[], publishers: string[], errors: object[], fetchedAt: number}>}
+ * @returns {Promise<{packages: object[], others: object[], publishers: string[], errors: object[], fetchedAt: number}>}
  */
 async function sweep(publishers, now) {
     const errors = [];
     const seen = new Map();
+    const looked = new Set();
     for (const publisher of publishers) {
         let list;
         try {
@@ -147,6 +165,7 @@ async function sweep(publishers, now) {
         }
         for (const p of list) {
             if (seen.has(p.name)) continue;
+            looked.add(p.name);
             try {
                 const dep = await coreDependency(p.name);
                 if (!dep) continue;
@@ -159,8 +178,69 @@ async function sweep(publishers, now) {
             }
         }
     }
-    const packages = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
-    return { packages, publishers, errors, fetchedAt: now };
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const others = await strangers(looked, errors);
+    // the search index can lag behind: a package whose maintainer is trusted is no stranger's
+    const { packages, rest } = split(others, publishers);
+    return { packages: [...seen.values(), ...packages].sort(byName), others: rest.sort(byName), publishers, errors, fetchedAt: now };
+}
+
+/** Adapters found by the keyword that no trusted publisher maintains. */
+async function strangers(looked, errors) {
+    let names;
+    try {
+        names = await packagesByKeyword();
+    } catch (err) {
+        errors.push({ search: 'other authors', error: err.message });
+        return [];
+    }
+    const found = [];
+    for (const name of [...new Set(names)].filter((n) => !looked.has(n)).slice(0, MAX_OTHERS)) {
+        try {
+            const dep = await coreDependency(name);
+            if (!dep) continue;
+            const d = await details(name, dep.version);
+            // without a maintainer there is nobody to trust
+            if (d.deprecated || !d.maintainers.some(validPublisher)) continue;
+            const gh = await githubInfo(d.repository);
+            found.push({ name, version: dep.version, coreRange: dep.range, publisher: d.maintainers.find(validPublisher).toLowerCase(), ...d, ...gh });
+        } catch (err) {
+            errors.push({ package: name, error: err.message });
+        }
+    }
+    return found;
+}
+
+/** Packages with a trusted maintainer, listed under that publisher, and the rest. */
+function split(list, publishers) {
+    const packages = [];
+    const rest = [];
+    for (const p of list) {
+        const publisher = p.maintainers.map((m) => m.toLowerCase()).find((m) => publishers.includes(m));
+        if (publisher) packages.push({ ...p, publisher });
+        else rest.push(p);
+    }
+    return { packages, rest };
+}
+
+/**
+ * The user trusted another publisher: move what is known of them over at once, so that nobody waits
+ * for a sweep. It runs in the background all the same and finds their packages without the keyword.
+ * @param {string[]} publishers the whole new list
+ */
+function trusted(publishers, now = Date.now()) {
+    const list = normalize(publishers);
+    const known = _cache && _cache.result;
+    if (!known) return;
+    const { packages, rest } = split(known.others || [], list);
+    const result = { ...known, publishers: list, packages: [...known.packages, ...packages].sort((a, b) => a.name.localeCompare(b.name)), others: rest };
+    _cache = { key: list.join(','), ts: now, result };
+    persist();
+    startSweep(list, _cache.key, now);
+}
+
+function normalize(publishers) {
+    return [...new Set((publishers || []).filter(validPublisher).map((p) => p.toLowerCase()))];
 }
 
 /** A sweep in the background; the last good list survives a failed one. */
@@ -170,15 +250,19 @@ function startSweep(list, key, now) {
         .then((r) => {
             // keep the last good list when the whole sweep produced nothing but errors
             if (r.packages.length === 0 && r.errors.length > 0 && previous && previous.packages.length > 0) return { ...previous, errors: r.errors, stale: true };
+            // only the search for other authors failed: theirs from last time are better than none
+            if (previous && previous.others && r.errors.some((e) => e.search)) return { ...r, others: previous.others.filter((o) => !r.packages.some((p) => p.name === o.name)) };
             return r;
         })
         .then((result) => {
+            // the publishers changed meanwhile: another sweep is under way, this one is for the old list
+            if (!_cache || _cache.promise !== promise) return result;
             _cache = { key, ts: now, result };
             persist();
             return result;
         })
         .catch((err) => {
-            _cache = previous ? { key, ts: now, result: previous } : null;
+            if (_cache && _cache.promise === promise) _cache = previous ? { key, ts: now, result: previous } : null;
             if (previous) return { ...previous, errors: [{ error: err.message }], stale: true };
             throw err;
         });
@@ -198,12 +282,12 @@ function startSweep(list, key, now) {
  * @param {{force?: boolean, wait?: boolean, now?: number}} [opts]
  */
 async function catalog(publishers, opts = {}) {
-    const list = [...new Set((publishers || []).filter(validPublisher).map((p) => p.toLowerCase()))];
+    const list = normalize(publishers);
     const now = opts.now ?? Date.now();
     const key = list.join(',');
-    if (list.length === 0) return { packages: [], publishers: [], errors: [], fetchedAt: now, cached: false, refreshing: false };
     const entry = _cache && _cache.key === key ? _cache : null;
-    const fresh = entry && entry.result && now - entry.ts < TTL;
+    // a list saved by a version without `others` is shown, but asked for again
+    const fresh = entry && entry.result && Array.isArray(entry.result.others) && now - entry.ts < TTL;
     if ((!fresh || opts.force) && !(entry && entry.promise)) startSweep(list, key, now);
     const cur = _cache;
     if (cur.result && !opts.wait) return { ...cur.result, cached: true, refreshing: Boolean(cur.promise) };
@@ -219,7 +303,9 @@ function refreshing() {
 module.exports = {
     catalog,
     sweep,
+    trusted,
     packagesOf,
+    packagesByKeyword,
     coreDependency,
     details,
     githubInfo,
@@ -230,6 +316,7 @@ module.exports = {
     init,
     refreshing,
     CORE,
+    KEYWORD,
     REGISTRY,
     GITHUB_API,
     TTL,

@@ -240,7 +240,17 @@
 
     // Adapters management (xyz2mqtt adapter instances)
     let servicesEnabled = $state(false);
+    let loadedPublishers = 'hobbyquaker';   // as read: a list nobody edited here is not written back (the catalog adds to it, too)
     let servicesPublishers = $state('hobbyquaker');   // comma-separated npm user names whose packages the catalog lists
+    // the catalog trusts an author with one click; show it here unless the field is being edited
+    onMount(() => {
+        const changed = (e: Event) => {
+            if (servicesPublishers !== loadedPublishers) return;
+            servicesPublishers = loadedPublishers = (e as CustomEvent<string[]>).detail.join(', ');
+        };
+        window.addEventListener('she:publishers-changed', changed);
+        return () => window.removeEventListener('she:publishers-changed', changed);
+    });
     // Matter controller
     let matterEnabled  = $state(false);
     let matterStorage  = $state('');   // path; empty = use daemon default (<data-dir>/matter)
@@ -625,7 +635,7 @@
             const servicesCfg = cfg.services as Record<string, unknown> | undefined;
             servicesEnabled = servicesCfg?.enabled === true;
             const tp = servicesCfg?.trustedPublishers;
-            servicesPublishers = Array.isArray(tp) ? tp.join(', ') : 'hobbyquaker';
+            servicesPublishers = loadedPublishers = Array.isArray(tp) ? tp.join(', ') : 'hobbyquaker';
         } catch (e: any) {
             errMsg = e.message;
         } finally {
@@ -837,7 +847,9 @@
         }
         // services.enabled — merge into the existing services block (preserves hosts etc.)
         const servicesExtra = (extra.services as Record<string, unknown> | undefined) ?? {};
-        const { enabled: _sIgnored, hosts: _hIgnored, trustedPublishers: _tpIgnored, ...servicesRest } = servicesExtra;
+        const { enabled: _sIgnored, hosts: _hIgnored, trustedPublishers: savedPublishers, ...servicesRest } = servicesExtra;
+        if (servicesPublishers === loadedPublishers) servicesPublishers = Array.isArray(savedPublishers) ? savedPublishers.join(', ') : 'hobbyquaker';
+        loadedPublishers = servicesPublishers;
         const publishers = servicesPublishers.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
         if (publishers.join(',') !== 'hobbyquaker') servicesRest.trustedPublishers = publishers; // default stays implicit
         // the host list is edited on the Adapters page → kept as it is

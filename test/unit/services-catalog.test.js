@@ -16,7 +16,9 @@ function registry(state) {
             return repo ? ok(repo) : { ok: false, status: 404 };
         }
         if (u.pathname === '/-/v1/search') {
-            const m = /^maintainer:(.+)$/.exec(u.searchParams.get('text') || '');
+            const text = u.searchParams.get('text') || '';
+            if (text === 'keywords:mqtt-interfaces' && state.keyword !== null) return ok({ objects: (state.keyword || []).map((p) => ({ package: { name: p } })) });
+            const m = /^maintainer:(.+)$/.exec(text);
             const list = (m && state.search[m[1]]) || null;
             if (!list) return { ok: false, status: 500 };
             return ok({ objects: list.map((p) => ({ package: { name: p, version: '1.0.0', description: 'd ' + p, publisher: { username: m[1] } } })) });
@@ -30,7 +32,7 @@ function registry(state) {
             description: pkg.description || '',
             homepage: pkg.homepage || null,
             repository: pkg.repository || null,
-            maintainers: [{ name: 'hobbyquaker' }],
+            maintainers: (pkg.maintainers || ['hobbyquaker']).map((n) => ({ name: n })),
             time: { [pkg.latest]: '2026-08-22T10:00:00.000Z' },
             versions: { [pkg.latest]: { description: pkg.description, mqttInterfaces: pkg.mqttInterfaces, deprecated: pkg.deprecated } },
         });
@@ -122,5 +124,82 @@ describe('services-catalog', () => {
         r = await catalog.catalog(['hobbyquaker', 'someone'], { now: 5000, force: true, wait: true });
         expect(r.stale).toBe(true);
         expect(r.packages.map((p) => p.name)).toEqual(['cul2mqtt', 'lgtv2mqtt']);
+    });
+
+    describe('adapters by other authors', () => {
+        const core = { 'mqtt-interfaces-core': '^0.8.0' };
+        const OTHERS = {
+            ...STATE,
+            keyword: ['tado2mqtt', 'denon2mqtt', 'cul2mqtt', 'unrelated', 'gone2mqtt', 'theirs-old', '@x/scoped', 'nobody2mqtt'],
+            search: { ...STATE.search, stranger: ['tado2mqtt', 'denon2mqtt', 'nokeyword2mqtt'] },
+            packages: {
+                ...STATE.packages,
+                'tado2mqtt': { latest: '0.1.0', dependencies: core, maintainers: ['Stranger'] },
+                'denon2mqtt': { latest: '0.1.0', dependencies: core, maintainers: ['stranger', 'colleague'] },
+                'nokeyword2mqtt': { latest: '0.1.0', dependencies: core, maintainers: ['stranger'] },
+                'unrelated': { latest: '1.0.0', dependencies: { mqtt: '^5.0.0' }, maintainers: ['stranger'] },
+                'theirs-old': { latest: '1.0.0', dependencies: core, maintainers: ['stranger'], deprecated: 'gone' },
+                'nobody2mqtt': { latest: '1.0.0', dependencies: core, maintainers: [] },
+            },
+        };
+        const names = (l) => l.map((p) => p.name);
+
+        test('found by the keyword, listed apart from the installable ones', async () => {
+            catalog.setFetch(registry(OTHERS));
+            const r = await catalog.catalog(['hobbyquaker'], { now: 1000 });
+            expect(names(r.packages)).toEqual(['cul2mqtt', 'lgtv2mqtt']);
+            expect(names(r.others)).toEqual(['denon2mqtt', 'tado2mqtt']);
+            expect(r.others[1]).toMatchObject({ publisher: 'stranger', coreRange: '^0.8.0', version: '0.1.0' });
+            expect(r.errors).toEqual([{ package: 'gone2mqtt', error: expect.stringMatching(/404/) }]);
+        });
+
+        test('a package one of whose maintainers is trusted is no stranger, whatever the search says', async () => {
+            catalog.setFetch(registry({ ...OTHERS, search: { ...OTHERS.search, colleague: [] } }));
+            const r = await catalog.catalog(['colleague'], { now: 1000 });
+            expect(r.packages).toEqual([expect.objectContaining({ name: 'denon2mqtt', publisher: 'colleague' })]);
+            expect(names(r.others)).toContain('tado2mqtt');
+        });
+
+        test('trusted() moves the known ones over at once, the sweep behind it finds the rest', async () => {
+            catalog.setFetch(registry(OTHERS));
+            await catalog.catalog(['hobbyquaker']);
+            catalog.trusted(['hobbyquaker', 'stranger']);
+            let r = await catalog.catalog(['hobbyquaker', 'stranger']);
+            expect(r.refreshing).toBe(true);
+            expect(names(r.packages)).toEqual(['cul2mqtt', 'denon2mqtt', 'lgtv2mqtt', 'tado2mqtt']);
+            expect(r.others).toEqual([]);
+            r = await catalog.catalog(['hobbyquaker', 'stranger'], { wait: true });
+            expect(names(r.packages)).toContain('nokeyword2mqtt');
+        });
+
+        test('a sweep for the old list that ends later does not undo the trust', async () => {
+            catalog.setFetch(registry(OTHERS));
+            await catalog.catalog(['hobbyquaker']);
+            const old = catalog.catalog(['hobbyquaker'], { force: true, wait: true });
+            catalog.trusted(['hobbyquaker', 'stranger']);
+            await old;
+            const r = await catalog.catalog(['hobbyquaker', 'stranger']);
+            expect(names(r.packages)).toContain('tado2mqtt');
+        });
+
+        test('when only that search fails, the last known ones stay', async () => {
+            catalog.setFetch(registry(OTHERS));
+            await catalog.catalog(['hobbyquaker'], { now: 1000 });
+            catalog.setFetch(registry({ ...OTHERS, keyword: null }));
+            const r = await catalog.catalog(['hobbyquaker'], { now: 2000, force: true, wait: true });
+            expect(names(r.others)).toEqual(['denon2mqtt', 'tado2mqtt']);
+            expect(r.errors).toEqual([{ search: 'other authors', error: expect.stringMatching(/500/) }]);
+        });
+
+        test('a cached list from before is shown and asked for again', async () => {
+            const fs = require('fs');
+            const file = require('path').join(fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'she-cat-')), 'catalog.json');
+            fs.writeFileSync(file, JSON.stringify({ key: 'hobbyquaker', ts: Date.now(), result: { packages: [{ name: 'cul2mqtt' }], errors: [] } }));
+            catalog.init({ file });
+            catalog.setFetch(registry(OTHERS));
+            const first = await catalog.catalog(['hobbyquaker']);
+            expect(first).toMatchObject({ cached: true, refreshing: true });
+            expect(names((await catalog.catalog(['hobbyquaker'], { wait: true })).others)).toEqual(['denon2mqtt', 'tado2mqtt']);
+        });
     });
 });
