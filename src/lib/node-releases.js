@@ -93,11 +93,13 @@ async function releases(opts = {}) {
         try {
             const res = await _fetch(INDEX_URL, { signal: AbortSignal.timeout(15000) });
             if (!res.ok) throw new Error(String(res.status));
-            const list = await res.json();
-            if (!Array.isArray(list) || list.length === 0) throw new Error('unexpected index.json');
+            const all = await res.json();
+            // the list carries pre-releases, too (v27.0.0-alpha.…): nothing to put on a host with adapters
+            const list = Array.isArray(all) ? all.filter((e) => e && typeof e.version === 'string' && !e.version.includes('-')) : [];
+            if (list.length === 0) throw new Error('unexpected index.json');
             // index.json is ordered newest first; an LTS entry carries its codename in `lts`
-            const latest = typeof list[0].version === 'string' ? list[0].version : null;
-            const ltsEntry = list.find((e) => e && e.lts && typeof e.version === 'string') || null;
+            const latest = list[0].version;
+            const ltsEntry = list.find((e) => e.lts) || null;
             _cache = {
                 lts: ltsEntry ? ltsEntry.version : null,
                 ltsName: ltsEntry ? String(ltsEntry.lts) : null,

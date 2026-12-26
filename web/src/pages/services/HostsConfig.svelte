@@ -99,12 +99,11 @@
     let restartBusy = $state<string | null>(null);
     let restartResult = $state<Record<string, RestartAllResult | { error: string }>>({});
 
-    // what a click would install — asked once for all hosts (n's labels: lts and latest;
-    // "stable" is only n's old alias for lts, not a third channel)
+    // what a click would install — asked once for all hosts. n's `lts` is not offered: it is the
+    // same release as `stable`
     let releases = $state<NodeReleases | null>(null);
     const CHANNELS: { key: NodeChannel; label: string }[] = [
         { key: 'stable', label: 'stable' },
-        { key: 'lts', label: 'LTS' },
         { key: 'latest', label: 'latest' },
     ];
     /**
@@ -149,7 +148,7 @@
     );
     $effect(() => { onnodeupdates?.(nodeUpdateCount); });
 
-    /** All three labels, each either an update to offer or a "you are on it" state. */
+    /** Both labels, each either an update to offer or a "you are on it" state. */
     function channelsFor(st: ServiceHost): { key: NodeChannel; label: string; target: string | null; current: boolean; downgrade: boolean }[] {
         return CHANNELS.map((c) => {
             const target = targetOf(c.key, st);

@@ -228,6 +228,7 @@ describe('services-api Tier 1 routes (fake helper)', () => {
         nodeReleases.setFetch(async () => ({
             ok: true,
             json: async () => [
+                { version: 'v27.0.0-alpha.1', lts: false }, // in the list, but not for a host with adapters
                 { version: 'v26.8.1', lts: false },
                 { version: 'v25.0.0', lts: false },
                 { version: 'v24.20.0', lts: 'Krypton' },
@@ -250,6 +251,7 @@ describe('services-api Tier 1 routes (fake helper)', () => {
         nodeReleases.setFetch(async () => ({
             ok: true,
             json: async () => [
+                { version: 'v27.0.0-alpha.1', lts: false, files: ['linux-x64', 'linux-arm64', 'linux-armv7l'] },
                 { version: 'v26.8.1', lts: false, files: ['linux-x64', 'linux-arm64'] },
                 { version: 'v24.20.0', lts: 'Krypton', files: ['linux-x64', 'linux-arm64'] },
                 { version: 'v23.11.1', lts: false, files: ['linux-x64', 'linux-arm64', 'linux-armv7l'] },
